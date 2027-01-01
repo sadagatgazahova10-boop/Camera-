@@ -284,9 +284,9 @@ fun HomeScreen(
                 )
                 MinimalModeCard(
                     icon = Icons.Rounded.Tune,
-                    title = "Про",
-                    value = "HAL",
-                    onClick = viewModel::openHalSettings,
+                    title = "Про Фото",
+                    value = "ISO · 50MP",
+                    onClick = viewModel::openProPhoto,
                     modifier = Modifier.weight(1f)
                 )
             }

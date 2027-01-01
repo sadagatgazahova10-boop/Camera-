@@ -26,6 +26,9 @@ import com.lipsync.cam60.model.FlashMode
 import com.lipsync.cam60.model.GlFilter
 import com.lipsync.cam60.model.MediaItem
 import com.lipsync.cam60.model.PreviewCropMode
+import com.lipsync.cam60.model.ProControlTab
+import com.lipsync.cam60.model.ProPhotoConfig
+import com.lipsync.cam60.model.ProWbPreset
 import com.lipsync.cam60.model.RenderPipeline
 import com.lipsync.cam60.model.SavedToast
 import com.lipsync.cam60.model.TimerOption
@@ -73,6 +76,16 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     exposureMax = expMax,
                     exposureStep = expStep,
                     exposureIndex = it.exposureIndex.coerceIn(expMin, expMax)
+                )
+            }
+        },
+        onProCapabilities = { caps ->
+            _state.update { s ->
+                s.copy(
+                    proCaps = caps,
+                    proPhoto = if (!caps.supportsRaw && s.proPhoto.rawDngEnabled) {
+                        s.proPhoto.copy(rawDngEnabled = false)
+                    } else s.proPhoto
                 )
             }
         },
@@ -180,6 +193,29 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         _state.update {
             it.copy(
                 mode = CameraMode.PHOTO,
+                activeProTab = ProControlTab.NONE,
+                showFilterStrip = false,
+                currentScreen = AppScreen.CAMERA,
+                previousScreen = AppScreen.HOME,
+                errorBanner = null
+            )
+        }
+        openEngineForCurrentState()
+        hapticTick()
+    }
+
+    fun openProPhoto() {
+        val updated = _state.value.halConfig.copy(
+            remosaic50MpEnabled = true,
+            nr3dOff = true,
+            eyeDetection = true,
+            forceFace3A = true
+        )
+        saveHalConfig(updated)
+        _state.update {
+            it.copy(
+                mode = CameraMode.PRO_PHOTO,
+                activeProTab = ProControlTab.HAL,
                 showFilterStrip = false,
                 currentScreen = AppScreen.CAMERA,
                 previousScreen = AppScreen.HOME,
@@ -234,12 +270,14 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private fun openEngineForCurrentState() {
         val s = _state.value
         if (!s.hasCameraPermission) return
+        val isPhoto = s.mode == CameraMode.PHOTO || s.mode == CameraMode.PRO_PHOTO
         engine.updateHalConfig(s.halConfig)
+        engine.updateProPhotoConfig(s.proPhoto)
         engine.updateVideoConfig(
             newResolution = s.resolution,
             newFps = s.targetFps,
             newPipeline = s.pipeline,
-            isPhotoMode = s.mode == CameraMode.PHOTO,
+            isPhotoMode = isPhoto,
             isLipSyncMode = s.mode == CameraMode.LIPSYNC,
             isSlowMo120 = s.mode == CameraMode.SLOWMO_120
         )
@@ -279,6 +317,55 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleQuick3dnr() = updateHalConfig { it.copy(nr3dOff = !it.nr3dOff) }
     fun toggleQuickEyeFocus() = updateHalConfig { it.copy(eyeDetection = !it.eyeDetection, forceFace3A = true) }
     fun toggleIspTelemetry() = updateHalConfig { it.copy(showIspTelemetry = !it.showIspTelemetry) }
+
+    // ---- Pro Photo Controls ----
+
+    fun setActiveProTab(tab: ProControlTab) {
+        _state.update { it.copy(activeProTab = tab) }
+        hapticTick()
+    }
+
+    private fun updateProPhoto(transform: (ProPhotoConfig) -> ProPhotoConfig) {
+        val next = transform(_state.value.proPhoto)
+        _state.update { it.copy(proPhoto = next) }
+        engine.updateProPhotoConfig(next)
+        hapticTick()
+    }
+
+    fun setProIso(iso: Int?) = updateProPhoto { it.copy(isoValue = iso) }
+    fun setProShutter(shutterNs: Long?) = updateProPhoto { it.copy(shutterNs = shutterNs) }
+    fun setProWbPreset(preset: ProWbPreset) = updateProPhoto { it.copy(wbPreset = preset) }
+    fun setProKelvin(kelvin: Int) = updateProPhoto {
+        it.copy(wbPreset = ProWbPreset.MANUAL, manualKelvin = kelvin.coerceIn(2800, 7500))
+    }
+    fun setProFocusDistance(norm: Float?) = updateProPhoto {
+        it.copy(focusDistanceNorm = norm?.coerceIn(0f, 1f))
+    }
+    fun toggleProRawDng() {
+        if (!_state.value.proCaps.supportsRaw) {
+            showToast("RAW DNG не поддерживается этой камерой")
+            return
+        }
+        updateProPhoto { it.copy(rawDngEnabled = !it.rawDngEnabled) }
+    }
+    fun resetProPhotoToAuto() {
+        updateProPhoto { it.copy(isoValue = null, shutterNs = null, wbPreset = ProWbPreset.AUTO, focusDistanceNorm = null) }
+        setExposureIndex(0)
+        showToast("Про: авто-экспозиция и ББ")
+    }
+
+    fun toggle50MpRemosaic() = updateHalConfig { it.copy(remosaic50MpEnabled = !it.remosaic50MpEnabled) }
+    fun cycleYuvNr() = updateHalConfig { it.copy(singleYuvNrMode = (it.singleYuvNrMode + 1) % 3) }
+    fun cycleCamkitNight() = updateHalConfig { it.copy(camkitNightMode = (it.camkitNightMode + 1) % 3) }
+    fun toggleSingleBlur() = updateHalConfig { it.copy(singleBlurMode = !it.singleBlurMode) }
+    fun cycleSingleBlurLevel() = updateHalConfig {
+        val next = if (it.singleBlurLevel >= 10) 2 else it.singleBlurLevel + 2
+        it.copy(singleBlurLevel = next.coerceIn(1, 10))
+    }
+    fun toggleHumanLight() = updateHalConfig { it.copy(humanLightMode = !it.humanLightMode) }
+    fun toggleSkinOpt() = updateHalConfig { it.copy(skinOptimizationMode = !it.skinOptimizationMode) }
+    fun toggleInSensorZoom() = updateHalConfig { it.copy(inSensorZoomMode = !it.inSensorZoomMode) }
+    fun cycleOisMode() = updateHalConfig { it.copy(tranOisMode = (it.tranOisMode + 1) % 3) }
 
     fun cycleQuickFrontLight() {
         val cur = _state.value.halConfig.flashLuminanceValue
@@ -418,11 +505,15 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             CameraMode.SLOWMO_120 -> 120
             else -> 60
         }
+        val isPhoto = mode == CameraMode.PHOTO || mode == CameraMode.PRO_PHOTO
         _state.update {
             it.copy(
                 mode = mode,
                 resolution = newRes,
                 targetFps = newFps,
+                activeProTab = if (mode == CameraMode.PRO_PHOTO) {
+                    if (it.activeProTab == ProControlTab.NONE) ProControlTab.HAL else it.activeProTab
+                } else ProControlTab.NONE,
                 showQualityMenu = false,
                 showAudioPanel = false,
                 showQuickSettings = false
@@ -434,11 +525,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             saveHalConfig(safe)
             engine.updateHalConfig(safe)
         }
+        engine.updateProPhotoConfig(s.proPhoto)
         engine.updateVideoConfig(
             newResolution = s.resolution,
             newFps = s.targetFps,
             newPipeline = s.pipeline,
-            isPhotoMode = mode == CameraMode.PHOTO,
+            isPhotoMode = isPhoto,
             isLipSyncMode = mode == CameraMode.LIPSYNC,
             isSlowMo120 = mode == CameraMode.SLOWMO_120
         )
@@ -460,7 +552,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             res,
             s.targetFps,
             s.pipeline,
-            s.mode == CameraMode.PHOTO,
+            s.mode == CameraMode.PHOTO || s.mode == CameraMode.PRO_PHOTO,
             s.mode == CameraMode.LIPSYNC,
             s.mode == CameraMode.SLOWMO_120
         )
@@ -481,7 +573,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             s.resolution,
             fps,
             s.pipeline,
-            s.mode == CameraMode.PHOTO,
+            s.mode == CameraMode.PHOTO || s.mode == CameraMode.PRO_PHOTO,
             s.mode == CameraMode.LIPSYNC,
             s.mode == CameraMode.SLOWMO_120
         )
@@ -496,7 +588,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             s.resolution,
             s.targetFps,
             pipeline,
-            s.mode == CameraMode.PHOTO,
+            s.mode == CameraMode.PHOTO || s.mode == CameraMode.PRO_PHOTO,
             s.mode == CameraMode.LIPSYNC,
             s.mode == CameraMode.SLOWMO_120
         )
@@ -757,7 +849,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             stopRecordingInternal()
             return
         }
-        if (s.mode == CameraMode.PHOTO) {
+        if (s.mode == CameraMode.PHOTO || s.mode == CameraMode.PRO_PHOTO) {
             val sec = s.timerOption.seconds
             if (sec > 0) startCountdown(sec) { capturePhotoInternal() } else capturePhotoInternal()
             return
@@ -920,14 +1012,17 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             delay(130)
             _state.update { it.copy(flashPulse = false) }
         }
-        engine.takePhoto { uri, err ->
+        engine.takePhoto { uri, w, h, sizeBytes, dngSaved, err ->
             viewModelScope.launch {
                 _state.update { it.copy(isCapturingPhoto = false) }
                 if (uri != null) {
                     val item = MediaItem(
                         uri = uri,
-                        displayName = "Фото",
+                        displayName = if (w >= 6000) "Фото 50MP" else "Фото",
                         isVideo = false,
+                        width = w,
+                        height = h,
+                        sizeBytes = sizeBytes,
                         dateAddedSec = System.currentTimeMillis() / 1000L
                     )
                     _state.update {
@@ -936,7 +1031,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                             recentMedia = (listOf(item) + it.recentMedia).take(12)
                         )
                     }
-                    showToast("Фото сохранено в DCIM/LipSyncCam")
+                    val mp = if (w > 0 && h > 0) "${"%.1f".format((w.toLong() * h.toLong()) / 1_000_000.0)} МП" else "Фото"
+                    val res = if (w > 0 && h > 0) " • ${w}×${h}" else ""
+                    val dng = if (dngSaved) " + DNG" else ""
+                    showToast("$mp$res$dng")
                 } else {
                     showToast("Ошибка фото: ${err ?: "неизвестно"}")
                 }

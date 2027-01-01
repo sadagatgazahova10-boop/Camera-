@@ -113,6 +113,7 @@ import com.lipsync.cam60.ui.components.CountdownOverlay
 import com.lipsync.cam60.ui.components.FocusReticleOverlay
 import com.lipsync.cam60.ui.components.HalDiagnosticsDialog
 import com.lipsync.cam60.ui.components.HorizontalLevelGauge
+import com.lipsync.cam60.ui.components.ProPhotoBar
 import com.lipsync.cam60.ui.components.QualityPanel
 import com.lipsync.cam60.ui.components.RingLightOverlay
 import com.lipsync.cam60.ui.components.RuleOfThirdsGrid
@@ -230,9 +231,13 @@ fun CameraScreen(
         AudioMode.MIC -> Icons.Rounded.Mic
         AudioMode.MUTE -> Icons.Rounded.VolumeOff
     }
-    val qualityChip = when (state.mode) {
-        CameraMode.PHOTO -> if (state.halConfig.remosaic50MpEnabled) "50MP" else "JPG"
-        CameraMode.SLOWMO_120 -> "720·120"
+    val isPhotoLike = state.mode == CameraMode.PHOTO || state.mode == CameraMode.PRO_PHOTO
+    val isBorderless = isPhotoLike || state.previewCropMode == PreviewCropMode.CROP
+    val qualityChip = when {
+        isPhotoLike && state.proPhoto.rawDngEnabled && state.proCaps.supportsRaw -> "DNG"
+        isPhotoLike && state.halConfig.remosaic50MpEnabled -> if (state.proCaps.maxJpegWidth >= 6000) "50MP" else state.proCaps.maxJpegLabel
+        isPhotoLike -> "JPG"
+        state.mode == CameraMode.SLOWMO_120 -> "720·120"
         else -> "${state.resolution.shortLabel}·${state.targetFps}"
     }
 
@@ -267,7 +272,9 @@ fun CameraScreen(
                     .clip(RoundedCornerShape(10.dp))
                     .background(CamColors.PanelFill)
                     .border(CamMetrics.Hairline, CamColors.PanelBorder, RoundedCornerShape(10.dp))
-                    .clickable(onClick = viewModel::toggleQualityMenu)
+                    .clickable {
+                        if (isPhotoLike) viewModel.toggle50MpRemosaic() else viewModel.toggleQualityMenu()
+                    }
                     .padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -334,13 +341,20 @@ fun CameraScreen(
             )
         }
 
-        // 2. Camera Window (strictly separate Box.weight(1f).clipToBounds(), ZERO buttons over face!)
+        // 2. Camera Window (strictly separate Box.weight(1f).clipToBounds(), ZERO frames in Photo/Full mode!)
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = CamMetrics.ScreenPadding)
-                .clip(CamShapes.Preview)
+                .then(
+                    if (isBorderless) {
+                        Modifier
+                    } else {
+                        Modifier
+                            .padding(horizontal = CamMetrics.ScreenPadding)
+                            .clip(CamShapes.Preview)
+                    }
+                )
                 .clipToBounds()
                 .background(CamColors.PureBlack),
             contentAlignment = Alignment.Center
@@ -351,7 +365,7 @@ fun CameraScreen(
             ) {
                 val maxW = maxWidth
                 val maxH = maxHeight
-                val isFit916 = state.previewCropMode == PreviewCropMode.FIT_9_16
+                val isFit916 = !isPhotoLike && state.previewCropMode == PreviewCropMode.FIT_9_16
 
                 val targetModifier = if (isFit916) {
                     val ratio = 9f / 16f
@@ -438,7 +452,7 @@ fun CameraScreen(
                                 isFront = state.isFrontCamera,
                                 mirrorFront = state.mirrorFront,
                                 isDirectMode = state.pipeline == RenderPipeline.DIRECT,
-                                isFitMode = state.previewCropMode == PreviewCropMode.FIT_9_16
+                                isFitMode = !isPhotoLike && state.previewCropMode == PreviewCropMode.FIT_9_16
                             )
                             tv.setTransform(matrix)
                         },
@@ -513,12 +527,41 @@ fun CameraScreen(
             RingLightOverlay(
                 visible = ringLightActive,
                 brightness = state.ringLightBrightness,
-                warmth = state.ringLightWarmth
+                warmth = state.ringLightWarmth,
+                cornerRadius = if (isBorderless) 0.dp else 20.dp
+            )
+        }
+
+        // Pro Photo Controls (strictly BELOW viewfinder, zero overlap with subject!)
+        if (state.mode == CameraMode.PRO_PHOTO) {
+            ProPhotoBar(
+                state = state,
+                onSelectTab = viewModel::setActiveProTab,
+                onSelectIso = viewModel::setProIso,
+                onSelectShutter = viewModel::setProShutter,
+                onSelectEvIndex = viewModel::setExposureIndex,
+                onSelectWbPreset = viewModel::setProWbPreset,
+                onSelectKelvin = viewModel::setProKelvin,
+                onSelectFocusNorm = viewModel::setProFocusDistance,
+                onToggle50Mp = viewModel::toggle50MpRemosaic,
+                onToggleRawDng = viewModel::toggleProRawDng,
+                onToggle3dnrOff = viewModel::toggleQuick3dnr,
+                onCycleYuvNr = viewModel::cycleYuvNr,
+                onCycleNightKit = viewModel::cycleCamkitNight,
+                onToggleBlur = viewModel::toggleSingleBlur,
+                onCycleBlurLevel = viewModel::cycleSingleBlurLevel,
+                onToggleHumanLight = viewModel::toggleHumanLight,
+                onToggleSkinOpt = viewModel::toggleSkinOpt,
+                onToggleInSensorZoom = viewModel::toggleInSensorZoom,
+                onCycleOis = viewModel::cycleOisMode,
+                onToggleEyeAf = viewModel::toggleQuickEyeFocus,
+                onResetProAuto = viewModel::resetProPhotoToAuto,
+                onOpenSettings = viewModel::openHalSettings
             )
         }
 
         // Optional ultra-thin 10.sp HUD Telemetry line (strictly BELOW camera Box, never on face)
-        if (state.halConfig.showIspTelemetry) {
+        if (state.halConfig.showIspTelemetry && state.mode != CameraMode.PRO_PHOTO) {
             val t = state.telemetry
             Box(
                 modifier = Modifier
@@ -679,6 +722,13 @@ fun CameraScreen(
                     onClick = { viewModel.setMode(CameraMode.PHOTO) },
                     modifier = Modifier.weight(1f)
                 )
+                MinimalModeTab(
+                    icon = Icons.Rounded.Tune,
+                    label = "Про",
+                    selected = state.mode == CameraMode.PRO_PHOTO,
+                    onClick = { viewModel.setMode(CameraMode.PRO_PHOTO) },
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }
@@ -717,7 +767,7 @@ fun CameraScreen(
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         QuickIconCell(Icons.Rounded.Grid3x3, "Сетка", state.showGrid, viewModel::toggleGrid, Modifier.weight(1f))
-                        QuickIconCell(Icons.Rounded.AspectRatio, if (state.previewCropMode == PreviewCropMode.FIT_9_16) "Fit" else "Crop", state.previewCropMode == PreviewCropMode.CROP, viewModel::togglePreviewCropMode, Modifier.weight(1f))
+                        QuickIconCell(Icons.Rounded.AspectRatio, if (state.previewCropMode == PreviewCropMode.FIT_9_16) "Fit" else "Full", state.previewCropMode == PreviewCropMode.CROP, viewModel::togglePreviewCropMode, Modifier.weight(1f))
                         QuickIconCell(Icons.Rounded.StopCircle, if (state.autoStopOption.seconds > 0) "${state.autoStopOption.seconds}с" else "Стоп", state.autoStopOption.seconds > 0, viewModel::cycleAutoStopOption, Modifier.weight(1f))
                         QuickIconCell(Icons.Rounded.DataObject, "HUD", cfg.showIspTelemetry, viewModel::toggleIspTelemetry, Modifier.weight(1f))
                     }
@@ -872,7 +922,7 @@ private fun MinimalShutterRow(
         }
 
         // Center: 74.dp shutter (2.5.dp white ring + 5.dp gap + #FF3B30 circle morphing to 24.dp square)
-        val isPhoto = state.mode == CameraMode.PHOTO
+        val isPhoto = state.mode == CameraMode.PHOTO || state.mode == CameraMode.PRO_PHOTO
         val innerSize by animateDpAsState(
             targetValue = if (state.isRecording) 24.dp else 59.dp,
             animationSpec = ExpressiveSprings.bouncy(),

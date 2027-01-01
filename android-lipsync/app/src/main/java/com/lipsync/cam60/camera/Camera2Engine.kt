@@ -14,9 +14,12 @@ import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.DngCreator
 import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.ColorSpaceTransform
 import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.RggbChannelVector
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.ImageReader
 import android.media.projection.MediaProjection
@@ -29,10 +32,12 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import android.util.Range
+import android.util.Rational
 import android.util.Size
 import android.view.Surface
 import com.lipsync.cam60.gl.GlCameraRenderer
 import com.lipsync.cam60.model.AudioMode
+import com.lipsync.cam60.model.CameraCapabilitiesPro
 import com.lipsync.cam60.model.CameraDeviceReport
 import com.lipsync.cam60.model.Cla6HalConfig
 import com.lipsync.cam60.model.FpsMetrics
@@ -41,6 +46,8 @@ import com.lipsync.cam60.model.HalDiagnosticState
 import com.lipsync.cam60.model.HalTagStatus
 import com.lipsync.cam60.model.HfpsProfileId
 import com.lipsync.cam60.model.IspTelemetry
+import com.lipsync.cam60.model.ProPhotoConfig
+import com.lipsync.cam60.model.ProWbPreset
 import com.lipsync.cam60.model.ProbeAttemptRecord
 import com.lipsync.cam60.model.RenderPipeline
 import com.lipsync.cam60.model.VideoResolution
@@ -48,6 +55,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executor
+import kotlin.math.ln
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
@@ -66,6 +75,7 @@ class Camera2Engine(
     private val onFpsDropWarning: (String?) -> Unit,
     private val onHalUpdate: (HalDiagnosticState) -> Unit,
     private val onCameraCapabilities: (hasFlash: Boolean, maxZoom: Float, expMin: Int, expMax: Int, expStep: Float) -> Unit,
+    private val onProCapabilities: (CameraCapabilitiesPro) -> Unit = {},
     private val onError: (String) -> Unit,
     private val onReadyChanged: (Boolean) -> Unit
 ) {
@@ -94,6 +104,7 @@ class Camera2Engine(
     }
 
     private var jpegReader: ImageReader? = null
+    private var rawReader: ImageReader? = null
     private var probePrivateReader: ImageReader? = null
     private var probeYuvReader: ImageReader? = null
     private val videoRecorder = MediaCodecVideoRecorder(context)
@@ -119,6 +130,14 @@ class Camera2Engine(
     private var lipSyncModeActive: Boolean = true
     private var slowMo120Active: Boolean = false
     private var halConfig: Cla6HalConfig = Cla6HalConfig()
+    private var proPhotoConfig: ProPhotoConfig = ProPhotoConfig()
+    private var currentProCaps: CameraCapabilitiesPro = CameraCapabilitiesPro()
+    private var lastAutoIso: Int = 200
+    private var lastAutoExposureNs: Long = 16_666_666L
+    private var pendingPhotoResult: TotalCaptureResult? = null
+    private var pendingRawImage: android.media.Image? = null
+    private var pendingPhotoDngSaved: Boolean = false
+    private var pendingPhotoCallback: ((uri: Uri?, width: Int, height: Int, sizeBytes: Long, dngSaved: Boolean, error: String?) -> Unit)? = null
     private var activeVendorStatus: Map<String, String> = emptyMap()
     private var activeReqKeyNames: Set<String> = emptySet()
     private var activeSesKeyNames: Set<String> = emptySet()
@@ -126,7 +145,6 @@ class Camera2Engine(
     private var sessionFallbackTo30: Boolean = false
     private var activeProfile: HfpsSessionProbe.ProfileSpec? = null
     private var sensorOrientation: Int = 270
-    private var pendingPhotoCallback: ((Uri?, String?) -> Unit)? = null
     private var sessionGeneration: Int = 0
     private var lastFpsDropWarning: String? = null
 
@@ -242,6 +260,8 @@ class Camera2Engine(
         exposureIndex = exposureIndex.coerceIn(expRange.lower, expRange.upper)
         zoomRatio = zoomRatio.coerceIn(1f, maxZoom)
         onCameraCapabilities(hasFlash, maxZoom, expRange.lower, expRange.upper, expStep)
+        currentProCaps = inspectProCapabilities(chars, activeReqKeyNames, activeSesKeyNames)
+        onProCapabilities(currentProCaps)
         updateGlMirrorState()
 
         addLog("Открытие Device $cameraId (${if (isFront) "FRONT" else "BACK"}, flash=$hasFlash, orient=$sensorOrientation°)")
@@ -300,17 +320,67 @@ class Camera2Engine(
             } ?: target
     }
 
+    private fun inspectProCapabilities(
+        chars: CameraCharacteristics,
+        reqNames: Set<String>,
+        sesNames: Set<String>
+    ): CameraCapabilitiesPro {
+        val isoRange = chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+        val expRange = chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+        val minFocus = chars.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+        val caps = chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+        val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        val rawSizes = runCatching { map?.getOutputSizes(ImageFormat.RAW_SENSOR) }.getOrNull()
+        val supportsRaw = caps?.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW) == true &&
+            !rawSizes.isNullOrEmpty()
+        val jpegSizes = map?.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
+        val biggestJpeg = jpegSizes.maxByOrNull { it.width * it.height }
+        val maxMp = if (biggestJpeg != null) (biggestJpeg.width.toLong() * biggestJpeg.height.toLong()) / 1_000_000.0 else 0.0
+        val maxJpegLabel = when {
+            maxMp >= 40.0 -> "50MP"
+            maxMp >= 10.0 -> "${maxMp.roundToInt()}MP"
+            else -> "JPG"
+        }
+        return CameraCapabilitiesPro(
+            isoMin = isoRange?.lower ?: 100,
+            isoMax = isoRange?.upper ?: 3200,
+            shutterMinNs = expRange?.lower ?: 100_000L,
+            shutterMaxNs = expRange?.upper ?: 1_000_000_000L,
+            minFocusDistance = minFocus,
+            supportsRaw = supportsRaw,
+            supportsRemosaic50Mp = reqNames.contains(Cla6VendorKeys.KEY_REMOSAIC_ENABLE),
+            supportsOis = reqNames.contains(Cla6VendorKeys.KEY_TRAN_OIS_MODE),
+            supportsNightKit = reqNames.contains(Cla6VendorKeys.KEY_CAMKIT_NIGHT_MODE),
+            supportsBlur = reqNames.contains(Cla6VendorKeys.KEY_SINGLE_BLUR_MODE),
+            supportsInSensorZoom = reqNames.contains(Cla6VendorKeys.KEY_IN_SENSOR_ZOOM_MODE),
+            supportsYuvNr = reqNames.contains(Cla6VendorKeys.KEY_SINGLE_YUV_NR_MODE) || sesNames.contains(Cla6VendorKeys.KEY_SINGLE_YUV_NR_MODE),
+            supportsDualFlash = reqNames.contains(Cla6VendorKeys.KEY_FRONT_DUAL_FLASH_TEMP),
+            supportsBeauty = reqNames.contains(Cla6VendorKeys.KEY_FACE_BEAUTY_MODE),
+            supportsHumanLight = reqNames.contains(Cla6VendorKeys.KEY_HUMAN_LIGHT_MODE),
+            supportsSkinOpt = reqNames.contains(Cla6VendorKeys.KEY_SKIN_OPT_MODE),
+            maxJpegLabel = maxJpegLabel,
+            maxJpegWidth = biggestJpeg?.width ?: 0,
+            maxJpegHeight = biggestJpeg?.height ?: 0
+        )
+    }
+
     private fun chooseJpegSize(chars: CameraCharacteristics): Size {
         val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return Size(1920, 1080)
         val sizes = map.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
         if (halConfig.remosaic50MpEnabled) {
-            // Try 50 MP (8160x6120) if present in available HD stream configs or standard JPEG sizes
             sizes.filter { it.width >= 6000 }.maxByOrNull { it.width * it.height }?.let { return it }
             return sizes.maxByOrNull { it.width * it.height } ?: Size(4080, 3060)
         }
         return sizes
             .filter { it.width >= it.height && it.width <= 4096 && it.height <= 3072 }
             .maxByOrNull { it.width * it.height } ?: Size(1920, 1080)
+    }
+
+    private fun chooseRawSize(chars: CameraCharacteristics): Size? {
+        val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return null
+        return runCatching {
+            map.getOutputSizes(ImageFormat.RAW_SENSOR)?.maxByOrNull { it.width * it.height }
+        }.getOrNull()
     }
 
     private fun startProbeSequence() {
@@ -362,6 +432,15 @@ class Camera2Engine(
         }
 
         if (index >= plan.size) {
+            if (photoModeActive && rawReader != null) {
+                addLog("RAW_SENSOR отклонён HAL — переключение на JPEG", isError = true)
+                proPhotoConfig = proPhotoConfig.copy(rawDngEnabled = false)
+                currentProCaps = currentProCaps.copy(supportsRaw = false)
+                onProCapabilities(currentProCaps)
+                onError("RAW DNG не поддержан этой камерой — только JPG")
+                startProbeSequence()
+                return
+            }
             isProbing = false
             lastHalMessage = "Все профили A–E отклонены HAL"
             addLog(lastHalMessage, isError = true)
@@ -401,7 +480,7 @@ class Camera2Engine(
             repeatingTargets += pSurf
         }
 
-        // 2. Video encoder stream (0x22 IMPLEMENTATION_DEFINED, VIDEO_ENCODE usage, strictly landscape)
+        // 2. Video encoder or Photo JPEG (+ optional RAW_SENSOR) stream
         if (photoModeActive) {
             val jSize = chooseJpegSize(chars)
             jpegReader = ImageReader.newInstance(jSize.width, jSize.height, ImageFormat.JPEG, 2).apply {
@@ -410,6 +489,17 @@ class Camera2Engine(
                 }, handler)
             }
             allOutputSurfaces += jpegReader!!.surface
+
+            if (proPhotoConfig.rawDngEnabled && currentProCaps.supportsRaw) {
+                chooseRawSize(chars)?.let { rSize ->
+                    rawReader = ImageReader.newInstance(rSize.width, rSize.height, ImageFormat.RAW_SENSOR, 2).apply {
+                        setOnImageAvailableListener({ reader ->
+                            reader.acquireLatestImage()?.let { handleCapturedRaw(it) }
+                        }, handler)
+                    }
+                    allOutputSurfaces += rawReader!!.surface
+                }
+            }
         } else if (spec.includeEncoderSurface) {
             val realEnc = directEncoderSurface?.takeIf { it.isValid }
             if (realEnc != null && pipeline == RenderPipeline.DIRECT) {
@@ -556,7 +646,7 @@ class Camera2Engine(
         val builder = runCatching { device.createCaptureRequest(template) }.getOrNull() ?: return
 
         targets.forEach { s ->
-            if (s.isValid && s !== jpegReader?.surface) {
+            if (s.isValid && s !== jpegReader?.surface && s !== rawReader?.surface) {
                 builder.addTarget(s)
             }
         }
@@ -602,17 +692,20 @@ class Camera2Engine(
 
         builder.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
         builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
-        builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
-        builder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
-        builder.set(
-            CaptureRequest.CONTROL_AF_MODE,
-            if (aeAfLocked) CaptureRequest.CONTROL_AF_MODE_AUTO
-            else if (photoModeActive) CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
-            else CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
-        )
-        builder.set(CaptureRequest.CONTROL_AE_LOCK, aeAfLocked)
-        builder.set(CaptureRequest.CONTROL_AWB_LOCK, aeAfLocked)
-        builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, exposureIndex)
+        if (photoModeActive) {
+            applyManualProControls(builder, chars, isStillCapture = false)
+        } else {
+            builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+            builder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
+            builder.set(
+                CaptureRequest.CONTROL_AF_MODE,
+                if (aeAfLocked) CaptureRequest.CONTROL_AF_MODE_AUTO
+                else CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+            )
+            builder.set(CaptureRequest.CONTROL_AE_LOCK, aeAfLocked)
+            builder.set(CaptureRequest.CONTROL_AWB_LOCK, aeAfLocked)
+            builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, exposureIndex)
+        }
         val hasHwFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
         val torchActive = (torchEnabled || halConfig.torchDutyPercent > 0 || halConfig.flashLuminanceValue > 0) && hasHwFlash
         builder.set(
@@ -724,6 +817,8 @@ class Camera2Engine(
                     // Read-only ISP telemetry (Section D)
                     val iso = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: 0
                     val expNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L
+                    if (iso > 0 && !proPhotoConfig.hasManualExposure) lastAutoIso = iso
+                    if (expNs > 0L && !proPhotoConfig.hasManualExposure) lastAutoExposureNs = expNs
                     val lux = Cla6VendorKeys.readIntResultSafe(result, chars, Cla6VendorKeys.RES_AE_LUX_INDEX)
                     val cct = Cla6VendorKeys.readIntResultSafe(result, chars, Cla6VendorKeys.RES_AWB_CCT)
                     val colorTemp = Cla6VendorKeys.readIntResultSafe(result, chars, Cla6VendorKeys.RES_COLOR_TEMP_VALUE)
@@ -876,45 +971,277 @@ class Camera2Engine(
         }
     }
 
-    // ---- Photo Capture ----
+    // ---- Pro Photo Controls & Still Capture ----
 
-    fun takePhoto(onResult: (Uri?, String?) -> Unit) {
+    private fun applyManualProControls(
+        builder: CaptureRequest.Builder,
+        chars: CameraCharacteristics,
+        isStillCapture: Boolean
+    ) {
+        val pro = proPhotoConfig
+        val isoRange = chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+        val expRange = chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+        val minFocus = chars.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+
+        // AE / ISO / Shutter
+        if (pro.hasManualExposure && isoRange != null && expRange != null) {
+            builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+            builder.set(CaptureRequest.CONTROL_AE_LOCK, false)
+            builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, 0)
+            val safeIso = (pro.isoValue ?: lastAutoIso).coerceIn(isoRange.lower, isoRange.upper)
+            val safeExp = (pro.shutterNs ?: lastAutoExposureNs).coerceIn(expRange.lower, expRange.upper)
+            builder.set(CaptureRequest.SENSOR_SENSITIVITY, safeIso)
+            builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, safeExp)
+        } else {
+            builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+            builder.set(CaptureRequest.CONTROL_AE_LOCK, aeAfLocked)
+            builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, exposureIndex)
+        }
+
+        // White Balance / Kelvin
+        when (pro.wbPreset) {
+            ProWbPreset.AUTO -> {
+                builder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
+                builder.set(CaptureRequest.CONTROL_AWB_LOCK, aeAfLocked)
+                builder.set(
+                    CaptureRequest.COLOR_CORRECTION_MODE,
+                    if (isStillCapture) CaptureRequest.COLOR_CORRECTION_MODE_HIGH_QUALITY
+                    else CaptureRequest.COLOR_CORRECTION_MODE_FAST
+                )
+            }
+            ProWbPreset.DAYLIGHT -> {
+                builder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT)
+                builder.set(CaptureRequest.CONTROL_AWB_LOCK, false)
+            }
+            ProWbPreset.CLOUDY -> {
+                builder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT)
+                builder.set(CaptureRequest.CONTROL_AWB_LOCK, false)
+            }
+            ProWbPreset.INCANDESCENT -> {
+                builder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT)
+                builder.set(CaptureRequest.CONTROL_AWB_LOCK, false)
+            }
+            ProWbPreset.FLUORESCENT -> {
+                builder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_FLUORESCENT)
+                builder.set(CaptureRequest.CONTROL_AWB_LOCK, false)
+            }
+            ProWbPreset.MANUAL -> {
+                builder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_OFF)
+                builder.set(CaptureRequest.CONTROL_AWB_LOCK, false)
+                runCatching {
+                    builder.set(CaptureRequest.COLOR_CORRECTION_MODE, CaptureRequest.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX)
+                    builder.set(CaptureRequest.COLOR_CORRECTION_TRANSFORM, IDENTITY_TRANSFORM)
+                    builder.set(CaptureRequest.COLOR_CORRECTION_GAINS, kelvinToRggb(pro.manualKelvin))
+                }
+            }
+        }
+
+        // Manual Focus
+        if (pro.focusDistanceNorm != null && minFocus > 0.01f) {
+            builder.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+            builder.set(CaptureRequest.LENS_FOCUS_DISTANCE, (pro.focusDistanceNorm * minFocus).coerceIn(0f, minFocus))
+        } else {
+            builder.set(
+                CaptureRequest.CONTROL_AF_MODE,
+                if (aeAfLocked) CaptureRequest.CONTROL_AF_MODE_AUTO
+                else CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+            )
+        }
+    }
+
+    private fun kelvinToRggb(kelvin: Int): RggbChannelVector {
+        val temp = kelvin.coerceIn(2800, 7500) / 100.0
+        val red = if (temp <= 66.0) 1.0 else (1.292936 * (temp - 60.0).pow(-0.1332047592)).coerceIn(0.6, 1.5)
+        val green = if (temp <= 66.0) {
+            (0.3900815787 * ln(temp) - 0.6318414437).coerceIn(0.65, 1.1)
+        } else {
+            (1.1298908609 * (temp - 60.0).pow(-0.0755148492)).coerceIn(0.75, 1.1)
+        }
+        val blue = when {
+            temp >= 66.0 -> 1.0
+            temp <= 19.0 -> 0.5
+            else -> (0.5432067891 * ln(temp - 10.0) - 1.1962540891).coerceIn(0.45, 1.2)
+        }
+        val rGain = (2.0 * (1.0 / red)).toFloat().coerceIn(1.0f, 3.2f)
+        val gGain = (1.0 / green).toFloat().coerceIn(0.9f, 1.4f)
+        val bGain = (2.0 * (1.0 / blue)).toFloat().coerceIn(1.0f, 3.5f)
+        return RggbChannelVector(rGain, gGain, gGain, bGain)
+    }
+
+    fun updateProPhotoConfig(config: ProPhotoConfig) {
+        val oldRaw = proPhotoConfig.rawDngEnabled
+        proPhotoConfig = config
+        if (cameraDevice == null || isRecordingState) return
+        if (photoModeActive && oldRaw != config.rawDngEnabled && currentProCaps.supportsRaw) {
+            cameraHandler?.post { startProbeSequence() }
+        } else if (photoModeActive) {
+            applyRepeatingParam { builder, chars ->
+                applyManualProControls(builder, chars, isStillCapture = false)
+            }
+        }
+    }
+
+    fun takePhoto(
+        onResult: (uri: Uri?, width: Int, height: Int, sizeBytes: Long, dngSaved: Boolean, error: String?) -> Unit
+    ) {
         val session = captureSession
         val device = cameraDevice
         val reader = jpegReader
-        if (session == null || device == null || reader == null) {
-            onResult(null, "Камера не готова к фото")
+        val chars = currentCharacteristics
+        if (session == null || device == null || reader == null || chars == null) {
+            onResult(null, 0, 0, 0L, false, "Камера не готова к фото")
             return
         }
         pendingPhotoCallback = onResult
+        pendingPhotoResult = null
+        pendingPhotoDngSaved = false
+        pendingRawImage?.close()
+        pendingRawImage = null
+        val wantRaw = proPhotoConfig.rawDngEnabled && currentProCaps.supportsRaw && rawReader != null
+
         cameraHandler?.post {
             runCatching {
                 val capture = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
                 capture.addTarget(reader.surface)
+                if (wantRaw) {
+                    rawReader?.surface?.let { capture.addTarget(it) }
+                }
                 capture.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-                capture.set(CaptureRequest.JPEG_QUALITY, 95.toByte())
+                capture.set(CaptureRequest.JPEG_QUALITY, 98.toByte())
                 capture.set(CaptureRequest.JPEG_ORIENTATION, sensorOrientation % 360)
-                capture.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, exposureIndex)
-                if (torchEnabled && currentCharacteristics?.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true) {
+
+                // Apply manual Pro exposure / WB / Kelvin / MF controls
+                applyManualProControls(capture, chars, isStillCapture = true)
+
+                // High-detail still capture processing (aligned with user's 3DNR off sharpness preference)
+                runCatching {
+                    val nrModes = chars.get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES)
+                    val desiredNr = if (halConfig.nr3dOff) CaptureRequest.NOISE_REDUCTION_MODE_OFF else CaptureRequest.NOISE_REDUCTION_MODE_HIGH_QUALITY
+                    if (nrModes?.contains(desiredNr) == true) {
+                        capture.set(CaptureRequest.NOISE_REDUCTION_MODE, desiredNr)
+                    }
+                    val edgeModes = chars.get(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES)
+                    val desiredEdge = if (halConfig.nr3dOff) CaptureRequest.EDGE_MODE_HIGH_QUALITY else CaptureRequest.EDGE_MODE_FAST
+                    if (edgeModes?.contains(desiredEdge) == true) {
+                        capture.set(CaptureRequest.EDGE_MODE, desiredEdge)
+                    }
+                    val caModes = chars.get(CameraCharacteristics.COLOR_CORRECTION_AVAILABLE_ABERRATION_MODES)
+                    if (caModes?.contains(CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY) == true) {
+                        capture.set(CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE, CaptureRequest.COLOR_CORRECTION_ABERRATION_MODE_HIGH_QUALITY)
+                    }
+                }
+
+                // Zoom on still capture
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    runCatching { capture.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoomRatio) }
+                } else {
+                    val activeArray = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+                    if (activeArray != null && zoomRatio > 1.01f) {
+                        val cropW = (activeArray.width() / zoomRatio).toInt()
+                        val cropH = (activeArray.height() / zoomRatio).toInt()
+                        val left = (activeArray.width() - cropW) / 2
+                        val top = (activeArray.height() - cropH) / 2
+                        capture.set(CaptureRequest.SCALER_CROP_REGION, Rect(left, top, left + cropW, top + cropH))
+                    }
+                }
+
+                val hasHwFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                val torchActive = (torchEnabled || halConfig.torchDutyPercent > 0 || halConfig.flashLuminanceValue > 0) && hasHwFlash
+                if (torchActive) {
                     capture.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
                 }
-                session.capture(capture.build(), null, cameraHandler)
+
+                // CRITICAL: Apply all verified CLA6 photo vendor keys (50MP remosaic, YuvNR, Night, Bokeh, OIS, DualFlash, etc.)
+                activeVendorStatus = Cla6VendorKeys.applyConfig(
+                    builder = capture,
+                    chars = chars,
+                    cameraId = currentCameraId,
+                    config = halConfig,
+                    isFront = isFront,
+                    isLipSyncMode = false,
+                    isSlowMo120 = false,
+                    isPhotoMode = true,
+                    isSessionParams = false
+                )
+                addLog("Фото снимок: remosaic=${halConfig.remosaic50MpEnabled}, raw=$wantRaw, iso=${proPhotoConfig.isoValue ?: "A"}, s=${proPhotoConfig.shutterNs ?: "A"}, wb=${proPhotoConfig.wbPreset.label}")
+
+                session.capture(
+                    capture.build(),
+                    object : CameraCaptureSession.CaptureCallback() {
+                        override fun onCaptureCompleted(
+                            session: CameraCaptureSession,
+                            request: CaptureRequest,
+                            result: TotalCaptureResult
+                        ) {
+                            pendingPhotoResult = result
+                            tryFlushPendingRaw()
+                        }
+                    },
+                    cameraHandler
+                )
             }.onFailure { t ->
-                pendingPhotoCallback?.invoke(null, t.message)
+                pendingPhotoCallback?.invoke(null, 0, 0, 0L, false, t.message)
                 pendingPhotoCallback = null
             }
+        }
+    }
+
+    private fun handleCapturedRaw(image: android.media.Image) {
+        pendingRawImage?.close()
+        pendingRawImage = image
+        tryFlushPendingRaw()
+    }
+
+    private fun tryFlushPendingRaw() {
+        val raw = pendingRawImage ?: return
+        val res = pendingPhotoResult ?: return
+        val chars = currentCharacteristics ?: return
+        pendingRawImage = null
+        runCatching {
+            val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val name = "CAM60_RAW_$timeStamp.dng"
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/x-adobe-dng")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_DCIM}/LipSyncCam")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            if (uri != null) {
+                resolver.openOutputStream(uri)?.use { out ->
+                    val dng = DngCreator(chars, res)
+                    try {
+                        dng.writeImage(out, raw)
+                    } finally {
+                        dng.close()
+                    }
+                }
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                pendingPhotoDngSaved = true
+                addLog("RAW DNG сохранён: $name")
+            }
+        }.onFailure { t ->
+            addLog("RAW DNG err: ${t.message}", isError = true)
+        }.also {
+            raw.close()
         }
     }
 
     private fun handleCapturedJpeg(image: android.media.Image) {
         val cb = pendingPhotoCallback
         pendingPhotoCallback = null
+        val imgW = image.width
+        val imgH = image.height
         try {
             val buffer = image.planes[0].buffer
             val bytes = ByteArray(buffer.remaining())
             buffer.get(bytes)
             val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-            val name = "LIPSYNC_IMG_$timeStamp.jpg"
+            val prefix = if (halConfig.remosaic50MpEnabled && imgW >= 6000) "CAM60_50MP" else "CAM60_IMG"
+            val name = "${prefix}_$timeStamp.jpg"
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, name)
                 put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
@@ -928,15 +1255,25 @@ class Camera2Engine(
                 values.clear()
                 values.put(MediaStore.Images.Media.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
-                cb?.invoke(uri, null)
+                cb?.invoke(uri, imgW, imgH, bytes.size.toLong(), pendingPhotoDngSaved, null)
             } else {
-                cb?.invoke(null, "Не удалось сохранить фото")
+                cb?.invoke(null, 0, 0, 0L, false, "Не удалось сохранить фото")
             }
         } catch (t: Throwable) {
-            cb?.invoke(null, t.message)
+            cb?.invoke(null, 0, 0, 0L, false, t.message)
         } finally {
             image.close()
         }
+    }
+
+    companion object {
+        private val IDENTITY_TRANSFORM = ColorSpaceTransform(
+            arrayOf(
+                Rational(1, 1), Rational(0, 1), Rational(0, 1),
+                Rational(0, 1), Rational(1, 1), Rational(0, 1),
+                Rational(0, 1), Rational(0, 1), Rational(1, 1)
+            )
+        )
     }
 
     // ---- Dynamic Controls ----
@@ -1098,13 +1435,19 @@ class Camera2Engine(
             }
             builder.set(CaptureRequest.CONTROL_AE_LOCK, lockAeAf)
             builder.set(CaptureRequest.CONTROL_AWB_LOCK, lockAeAf)
+            val keepManualFocus = photoModeActive && proPhotoConfig.focusDistanceNorm != null
             builder.set(
                 CaptureRequest.CONTROL_AF_MODE,
-                if (lockAeAf) CaptureRequest.CONTROL_AF_MODE_AUTO else CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+                if (keepManualFocus) CaptureRequest.CONTROL_AF_MODE_OFF
+                else if (lockAeAf) CaptureRequest.CONTROL_AF_MODE_AUTO
+                else if (photoModeActive) CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                else CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
             )
 
             runCatching {
-                builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
+                if (!keepManualFocus) {
+                    builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
+                }
                 session.capture(builder.build(), null, cameraHandler)
                 builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
                 session.setRepeatingRequest(builder.build(), captureCallback, cameraHandler)
@@ -1211,6 +1554,10 @@ class Camera2Engine(
         probeYuvReader = null
         runCatching { jpegReader?.close() }
         jpegReader = null
+        runCatching { rawReader?.close() }
+        rawReader = null
+        runCatching { pendingRawImage?.close() }
+        pendingRawImage = null
     }
 
     private fun closeCameraInternal(releaseGl: Boolean) {

@@ -336,7 +336,7 @@ fun HalSettingsScreen(
                     title = "Кадр",
                     options = listOf(
                         PreviewCropMode.FIT_9_16 to "Fit",
-                        PreviewCropMode.CROP to "Crop"
+                        PreviewCropMode.CROP to "Full"
                     ),
                     selected = state.previewCropMode,
                     onSelect = { target ->

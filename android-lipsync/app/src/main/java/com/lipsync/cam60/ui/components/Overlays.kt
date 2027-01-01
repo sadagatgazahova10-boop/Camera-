@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,6 +54,7 @@ fun RingLightOverlay(
     visible: Boolean,
     brightness: Float,
     warmth: Float,
+    cornerRadius: Dp = 0.dp,
     modifier: Modifier = Modifier
 ) {
     val alpha by animateFloatAsState(
@@ -72,7 +74,7 @@ fun RingLightOverlay(
             .border(
                 width = borderThickness,
                 color = lightColor,
-                shape = RoundedCornerShape(20.dp)
+                shape = RoundedCornerShape(cornerRadius)
             )
     )
 }

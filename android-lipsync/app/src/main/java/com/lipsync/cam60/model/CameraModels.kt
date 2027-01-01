@@ -13,13 +13,70 @@ enum class CameraMode(val titleRu: String) {
     VIDEO("ВИДЕО"),
     LIPSYNC("ЛИПСИНГ"),
     SLOWMO_120("120 FPS"),
-    PHOTO("ФОТО")
+    PHOTO("ФОТО"),
+    PRO_PHOTO("ПРО")
 }
 
 enum class PreviewCropMode(val label: String) {
-    FIT_9_16("9:16 Fit"),
-    CROP("Crop")
+    FIT_9_16("Fit"),
+    CROP("Full")
 }
+
+enum class ProWbPreset(val label: String, val kelvin: Int?) {
+    AUTO("A", null),
+    DAYLIGHT("5500K", 5500),
+    CLOUDY("6500K", 6500),
+    INCANDESCENT("3000K", 3000),
+    FLUORESCENT("4200K", 4200),
+    MANUAL("K", 5000)
+}
+
+enum class ProControlTab(val label: String) {
+    NONE(""),
+    ISO("ISO"),
+    SHUTTER("S"),
+    EV("EV"),
+    WB("WB"),
+    MF("MF"),
+    HAL("HAL")
+}
+
+data class ProPhotoConfig(
+    val isoValue: Int? = null,             // null = AUTO
+    val shutterNs: Long? = null,           // null = AUTO
+    val wbPreset: ProWbPreset = ProWbPreset.AUTO,
+    val manualKelvin: Int = 5000,          // used when wbPreset == MANUAL
+    val focusDistanceNorm: Float? = null,  // null = AF; 0f = macro, 1f = infinity
+    val rawDngEnabled: Boolean = false
+) {
+    val hasManualExposure: Boolean
+        get() = isoValue != null || shutterNs != null
+
+    val hasAnyManual: Boolean
+        get() = isoValue != null || shutterNs != null || wbPreset != ProWbPreset.AUTO || focusDistanceNorm != null
+}
+
+data class CameraCapabilitiesPro(
+    val isoMin: Int = 100,
+    val isoMax: Int = 3200,
+    val shutterMinNs: Long = 100_000L,           // 1/10000s
+    val shutterMaxNs: Long = 1_000_000_000L,     // 1s
+    val minFocusDistance: Float = 0f,
+    val supportsRaw: Boolean = false,
+    val supportsRemosaic50Mp: Boolean = false,
+    val supportsOis: Boolean = false,
+    val supportsNightKit: Boolean = false,
+    val supportsBlur: Boolean = false,
+    val supportsInSensorZoom: Boolean = false,
+    val supportsYuvNr: Boolean = false,
+    val supportsDualFlash: Boolean = false,
+    val supportsBeauty: Boolean = false,
+    val supportsHumanLight: Boolean = false,
+    val supportsSkinOpt: Boolean = false,
+    val maxJpegLabel: String = "JPG",
+    val maxJpegWidth: Int = 0,
+    val maxJpegHeight: Int = 0
+)
 
 enum class RenderPipeline(val labelRu: String, val shortLabel: String) {
     GL("GL", "GL"),
@@ -277,12 +334,15 @@ data class CameraUiState(
     val hasAudioPermission: Boolean = false,
     val hasNotificationPermission: Boolean = true,
     val mode: CameraMode = CameraMode.LIPSYNC,
-    val previewCropMode: PreviewCropMode = PreviewCropMode.FIT_9_16,
+    val previewCropMode: PreviewCropMode = PreviewCropMode.CROP,
     val isFrontCamera: Boolean = true,
     val resolution: VideoResolution = VideoResolution.HD_1080,
     val targetFps: Int = 60,
     val pipeline: RenderPipeline = RenderPipeline.GL,
     val halConfig: Cla6HalConfig = Cla6HalConfig(),
+    val proPhoto: ProPhotoConfig = ProPhotoConfig(),
+    val proCaps: CameraCapabilitiesPro = CameraCapabilitiesPro(),
+    val activeProTab: ProControlTab = ProControlTab.NONE,
     val telemetry: IspTelemetry = IspTelemetry(),
     val fpsDropWarning: String? = null,
     val audioMode: AudioMode = AudioMode.MIC,
