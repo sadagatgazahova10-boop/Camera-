@@ -11,41 +11,45 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 
 /**
- * Clean Solid Symmetrical Dark Camera palette (NO blur, NO translucency, NO liquid glass).
+ * Pro Dark Studio palette for TECNO Camon 30S Pro (TECNO-CLA6, 6.78" curved AMOLED).
+ * No blur, no translucency, no neon gradients, uniform 16.dp cards / 12.dp buttons.
  */
 object CamColors {
-    val AmoledBlack = Color(0xFF000000)
-    val PanelFill = Color(0xFF1A1A1D)
-    val PanelActive = Color(0xFF2C2C32)
-    val PanelBorder = Color(0xFF2E2E34)
+    val AmoledBlack = Color(0xFF0A0A0C)
+    val PureBlack = Color(0xFF000000)
+    val PanelFill = Color(0xFF141417)
+    val PanelActive = Color(0xFF1F1F24)
+    val PanelElevated = Color(0xFF19191D)
+    val PanelBorder = Color(0xFF26262C)
     val PanelBorderActive = Color(0xFFFFD60A)
     val PanelBorderWhite = Color(0xFFFFFFFF)
     val CameraGold = Color(0xFFFFD60A)
     val RecordRed = Color(0xFFFF3B30)
     val FpsGreen = Color(0xFF30D158)
     val FpsAmber = Color(0xFFFFB340)
-    val TextPrimary = Color(0xFFFFFFFF)
-    val TextSecondary = Color(0xFFB4B4BC)
+    val TextPrimary = Color(0xFFF5F5F7)
+    val TextSecondary = Color(0xFF8E8E93)
 }
 
 object CamShapes {
-    val Button = RoundedCornerShape(14.dp)
-    val Card = RoundedCornerShape(18.dp)
+    val Button = RoundedCornerShape(12.dp)
+    val Card = RoundedCornerShape(16.dp)
+    val Preview = RoundedCornerShape(18.dp)
 }
 
 object ExpressiveSprings {
     fun <T> bouncy() = spring<T>(
-        dampingRatio = 0.78f,
+        dampingRatio = 0.80f,
         stiffness = Spring.StiffnessMediumLow
     )
 
     fun <T> crisp() = spring<T>(
-        dampingRatio = 0.88f,
+        dampingRatio = 0.90f,
         stiffness = Spring.StiffnessMedium
     )
 
     fun offset() = spring<IntOffset>(
-        dampingRatio = 0.82f,
+        dampingRatio = 0.84f,
         stiffness = Spring.StiffnessMediumLow
     )
 }

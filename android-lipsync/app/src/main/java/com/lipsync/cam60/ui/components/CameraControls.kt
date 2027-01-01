@@ -824,7 +824,7 @@ fun QuickSettingsPanel(
                 // Row 2
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MenuGridTile(CamIcons.Level, "Уровень", state.showLevel, onToggleLevel, Modifier.weight(1f))
-                    MenuGridTile(CamIcons.Sparkle, "Фильтры", state.showFilterStrip, onToggleFilters, Modifier.weight(1f))
+                    MenuGridTile(CamIcons.Sliders, "Фильтры", state.showFilterStrip, onToggleFilters, Modifier.weight(1f))
                     MenuGridTile(CamIcons.HalDiag, "HAL лог", false, onOpenDiagnostics, Modifier.weight(1f))
                 }
                 // Row 3
@@ -1011,7 +1011,7 @@ fun FilterStrip(
                         backgroundColor = if (selected) CamColors.PanelActive else CamColors.PanelFill,
                         borderColor = if (selected) CamColors.CameraGold else CamColors.PanelBorder,
                         modifier = Modifier
-                            .width(88.dp)
+                            .width(84.dp)
                             .height(36.dp)
                             .clickable { onSelectFilter(filter) }
                     ) {
@@ -1090,16 +1090,16 @@ fun ShutterRow(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(80.dp)
+            .height(84.dp)
             .padding(horizontal = 16.dp)
     ) {
-        // Left: 52.dp thumbnail
+        // Left: 48.dp thumbnail
         SolidPanel(
             shape = CamShapes.Button,
             backgroundColor = CamColors.PanelFill,
             borderColor = CamColors.PanelBorder,
             modifier = Modifier
-                .size(52.dp)
+                .size(48.dp)
                 .align(Alignment.CenterStart)
                 .clickable(onClick = onThumbnailClick)
         ) {
@@ -1115,20 +1115,20 @@ fun ShutterRow(
                     imageVector = CamIcons.Play,
                     contentDescription = "Нет записей",
                     tint = CamColors.TextSecondary,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
 
-        // Center: 76.dp shutter
+        // Center: 70.dp shutter (clean 3.dp white ring + progress + #FF3B30 core)
         val isPhoto = state.mode == CameraMode.PHOTO
         val innerSize by animateDpAsState(
-            targetValue = if (state.isRecording) 28.dp else 62.dp,
+            targetValue = if (state.isRecording) 26.dp else 56.dp,
             animationSpec = ExpressiveSprings.bouncy(),
             label = "shutterSize"
         )
         val innerCorner by animateDpAsState(
-            targetValue = if (state.isRecording) 8.dp else 31.dp,
+            targetValue = if (state.isRecording) 7.dp else 28.dp,
             animationSpec = ExpressiveSprings.bouncy(),
             label = "shutterCorner"
         )
@@ -1136,7 +1136,7 @@ fun ShutterRow(
 
         Box(
             modifier = Modifier
-                .size(76.dp)
+                .size(70.dp)
                 .align(Alignment.Center)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -1172,13 +1172,13 @@ fun ShutterRow(
             )
         }
 
-        // Right: 52.dp flip button (circular)
+        // Right: 48.dp flip button
         SolidPanel(
             shape = CircleShape,
             backgroundColor = CamColors.PanelFill,
             borderColor = CamColors.PanelBorder,
             modifier = Modifier
-                .size(52.dp)
+                .size(48.dp)
                 .align(Alignment.CenterEnd)
                 .clickable(onClick = onFlipClick)
         ) {
@@ -1187,7 +1187,7 @@ fun ShutterRow(
                 contentDescription = "Переключить камеру",
                 tint = CamColors.TextPrimary,
                 modifier = Modifier
-                    .size(22.dp)
+                    .size(20.dp)
                     .graphicsLayer {
                         rotationY = flipRotation
                         cameraDistance = 12f * density

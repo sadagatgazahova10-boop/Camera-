@@ -64,7 +64,7 @@ fun RingLightOverlay(
     if (alpha <= 0.01f) return
 
     val lightColor = lerp(Color(0xFFFFFFFF), Color(0xFFFFDFB0), warmth.coerceIn(0f, 1f))
-    val borderThickness = (14f + brightness * 18f).dp
+    val borderThickness = (4f + brightness * 6f).dp
 
     Box(
         modifier = modifier
@@ -73,7 +73,7 @@ fun RingLightOverlay(
             .border(
                 width = borderThickness,
                 brush = Brush.radialGradient(
-                    colors = listOf(lightColor, lightColor.copy(alpha = 0.9f))
+                    colors = listOf(lightColor, lightColor.copy(alpha = 0.92f))
                 ),
                 shape = RoundedCornerShape(18.dp)
             )

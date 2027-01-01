@@ -34,11 +34,13 @@ import android.view.Surface
 import com.lipsync.cam60.gl.GlCameraRenderer
 import com.lipsync.cam60.model.AudioMode
 import com.lipsync.cam60.model.CameraDeviceReport
+import com.lipsync.cam60.model.Cla6HalConfig
 import com.lipsync.cam60.model.FpsMetrics
 import com.lipsync.cam60.model.GlFilter
 import com.lipsync.cam60.model.HalDiagnosticState
 import com.lipsync.cam60.model.HalTagStatus
 import com.lipsync.cam60.model.HfpsProfileId
+import com.lipsync.cam60.model.IspTelemetry
 import com.lipsync.cam60.model.ProbeAttemptRecord
 import com.lipsync.cam60.model.RenderPipeline
 import com.lipsync.cam60.model.VideoResolution
@@ -60,6 +62,8 @@ import kotlin.math.roundToInt
 class Camera2Engine(
     private val context: Context,
     private val onFpsUpdate: (FpsMetrics) -> Unit,
+    private val onTelemetryUpdate: (IspTelemetry) -> Unit,
+    private val onFpsDropWarning: (String?) -> Unit,
     private val onHalUpdate: (HalDiagnosticState) -> Unit,
     private val onCameraCapabilities: (hasFlash: Boolean, maxZoom: Float, expMin: Int, expMax: Int, expStep: Float) -> Unit,
     private val onError: (String) -> Unit,
@@ -109,12 +113,19 @@ class Camera2Engine(
     private var aeAfLocked: Boolean = false
     private var isRecordingState: Boolean = false
     private var photoModeActive: Boolean = false
+    private var lipSyncModeActive: Boolean = true
+    private var slowMo120Active: Boolean = false
+    private var halConfig: Cla6HalConfig = Cla6HalConfig()
+    private var activeVendorStatus: Map<String, String> = emptyMap()
+    private var activeReqKeyNames: Set<String> = emptySet()
+    private var activeSesKeyNames: Set<String> = emptySet()
     private var activeStreamSize: Size = Size(1920, 1080)
     private var sessionFallbackTo30: Boolean = false
     private var activeProfile: HfpsSessionProbe.ProfileSpec? = null
     private var sensorOrientation: Int = 270
     private var pendingPhotoCallback: ((Uri?, String?) -> Unit)? = null
     private var sessionGeneration: Int = 0
+    private var lastFpsDropWarning: String? = null
 
     // Diagnostics
     private var cachedReports: List<CameraDeviceReport> = emptyList()
@@ -207,6 +218,8 @@ class Camera2Engine(
             return
         }
         currentCharacteristics = chars
+        activeReqKeyNames = Cla6VendorKeys.availableRequestKeyNames(chars)
+        activeSesKeyNames = Cla6VendorKeys.availableSessionKeyNames(chars)
         sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: if (isFront) 270 else 90
         val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
         val maxZoom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -280,6 +293,11 @@ class Camera2Engine(
     private fun chooseJpegSize(chars: CameraCharacteristics): Size {
         val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return Size(1920, 1080)
         val sizes = map.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
+        if (halConfig.remosaic50MpEnabled) {
+            // Try 50 MP (8160x6120) if present in available HD stream configs or standard JPEG sizes
+            sizes.filter { it.width >= 6000 }.maxByOrNull { it.width * it.height }?.let { return it }
+            return sizes.maxByOrNull { it.width * it.height } ?: Size(4080, 3060)
+        }
         return sizes
             .filter { it.width >= it.height && it.width <= 4096 && it.height <= 3072 }
             .maxByOrNull { it.width * it.height } ?: Size(1920, 1080)
@@ -422,7 +440,8 @@ class Camera2Engine(
                 chars = chars,
                 spec = spec,
                 recordingFlag = isRecordingState,
-                updateDiagnostics = true
+                updateDiagnostics = true,
+                isSessionParams = true
             )
         } else {
             "paramsBuilder=null"
@@ -519,7 +538,8 @@ class Camera2Engine(
             chars = chars,
             spec = spec,
             recordingFlag = isRecordingState,
-            updateDiagnostics = false
+            updateDiagnostics = false,
+            isSessionParams = false
         )
         activeRepeatingBuilder = builder
 
@@ -535,16 +555,24 @@ class Camera2Engine(
         chars: CameraCharacteristics,
         spec: HfpsSessionProbe.ProfileSpec,
         recordingFlag: Boolean,
-        updateDiagnostics: Boolean
+        updateDiagnostics: Boolean,
+        isSessionParams: Boolean
     ): String {
-        val wants60 = spec.targetFps >= 55 && !photoModeActive
-        val fpsRange = if (wants60) {
-            Range(60, 60)
-        } else {
-            val available = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
-            available?.firstOrNull { it.lower == 30 && it.upper == 30 }
-                ?: available?.maxByOrNull { it.upper }
-                ?: Range(30, 30)
+        val wants120 = slowMo120Active && !photoModeActive
+        val wants60 = !wants120 && spec.targetFps >= 55 && !photoModeActive
+        val fpsRange = when {
+            wants120 -> {
+                val available = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                available?.firstOrNull { it.lower == 120 && it.upper == 120 }
+                    ?: Range(120, 120)
+            }
+            wants60 -> Range(60, 60)
+            else -> {
+                val available = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                available?.firstOrNull { it.lower == 30 && it.upper == 30 }
+                    ?: available?.maxByOrNull { it.upper }
+                    ?: Range(30, 30)
+            }
         }
 
         builder.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
@@ -560,13 +588,11 @@ class Camera2Engine(
         builder.set(CaptureRequest.CONTROL_AE_LOCK, aeAfLocked)
         builder.set(CaptureRequest.CONTROL_AWB_LOCK, aeAfLocked)
         builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, exposureIndex)
+        val hasHwFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+        val torchActive = (torchEnabled || halConfig.torchDutyPercent > 0 || halConfig.flashLuminanceValue > 0) && hasHwFlash
         builder.set(
             CaptureRequest.FLASH_MODE,
-            if (torchEnabled && chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true) {
-                CaptureRequest.FLASH_MODE_TORCH
-            } else {
-                CaptureRequest.FLASH_MODE_OFF
-            }
+            if (torchActive) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF
         )
 
         // Force all stabilization OFF (Device 1 has no EIS on 60 fps)
@@ -597,6 +623,7 @@ class Camera2Engine(
             }
         }
 
+        // CRITICAL: Proven 60 fps baseline vendor keys
         val hfpsReport = VendorKeys.setIntVendorKey(
             builder, chars, VendorKeys.KEY_HFPS_MODE, if (wants60) 1 else 0, spec.keyValueType
         )
@@ -606,10 +633,26 @@ class Camera2Engine(
         val recStateReport = VendorKeys.setIntVendorKey(
             builder, chars, VendorKeys.KEY_RECORD_STATE, if (recordingFlag) 1 else 0, spec.keyValueType
         )
-        val vipFlipReport = if (spec.includeVipFlip) {
+        val vipFlipReport = if (spec.includeVipFlip && VendorKeys.hasRequestKey(chars, VendorKeys.KEY_STREAM_VIP_FLIP)) {
             VendorKeys.setIntVendorKey(builder, chars, VendorKeys.KEY_STREAM_VIP_FLIP, 0, spec.keyValueType)
         } else {
             null
+        }
+
+        // Extended TECNO-CLA6 vendor keys (Section A/B/C; safely guarded per camera)
+        val extraReports = Cla6VendorKeys.applyConfig(
+            builder = builder,
+            chars = chars,
+            cameraId = currentCameraId,
+            config = halConfig,
+            isFront = isFront,
+            isLipSyncMode = lipSyncModeActive,
+            isSlowMo120 = wants120,
+            isPhotoMode = photoModeActive,
+            isSessionParams = isSessionParams
+        )
+        if (!isSessionParams || activeVendorStatus.isEmpty()) {
+            activeVendorStatus = extraReports
         }
 
         if (updateDiagnostics) {
@@ -624,7 +667,10 @@ class Camera2Engine(
             append(", hfps=${hfpsReport.result}(${hfpsReport.detail})")
             append(", autoFPS=${autoFpsReport.result}")
             append(", rec=${recStateReport.result}")
+            if (wants120) append(", smvr=${extraReports["smvrMode"] ?: "n/a"}")
             if (vipFlipReport != null) append(", vipFlip=${vipFlipReport.result}")
+            extraReports["3dnrmode"]?.let { append(", 3dnr=$it") }
+            extraReports["eyeDetection"]?.let { append(", eye=$it") }
         }
     }
 
@@ -650,12 +696,47 @@ class Camera2Engine(
             if (now - lastFpsEmitMs >= 260L) {
                 lastFpsEmitMs = now
                 currentCharacteristics?.let { chars ->
+                    // Read-only ISP telemetry (Section D)
+                    val iso = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: 0
+                    val expNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L
+                    val lux = Cla6VendorKeys.readIntResultSafe(result, chars, Cla6VendorKeys.RES_AE_LUX_INDEX)
+                    val cct = Cla6VendorKeys.readIntResultSafe(result, chars, Cla6VendorKeys.RES_AWB_CCT)
+                    val colorTemp = Cla6VendorKeys.readIntResultSafe(result, chars, Cla6VendorKeys.RES_COLOR_TEMP_VALUE)
+                    val bright = Cla6VendorKeys.readIntResultSafe(result, chars, Cla6VendorKeys.RES_BRIGHTNESS_VALUE)
+                    val aeAvg = Cla6VendorKeys.readIntResultSafe(result, chars, Cla6VendorKeys.RES_AE_AVG_BRIGHTNESS)
+                    onTelemetryUpdate(
+                        IspTelemetry(
+                            fps = metrics.liveFps,
+                            iso = iso,
+                            exposureTimeNs = expNs,
+                            aeLuxIndex = lux,
+                            awbCctK = cct,
+                            colorTempK = colorTemp,
+                            brightnessValue = bright,
+                            aeAvgBrightness = aeAvg
+                        )
+                    )
+
                     if (targetFps >= 55 && !sessionFallbackTo30 && metrics.sampleCount >= 18) {
                         val hfpsEcho = VendorKeys.readIntResult(result, chars, VendorKeys.KEY_HFPS_MODE)
-                        if (metrics.liveFps >= 52f) {
+                        if (metrics.liveFps >= 55f) {
                             if (hfpsStatus == HalTagStatus.PARTIAL) hfpsStatus = HalTagStatus.ACCEPTED
-                        } else if (metrics.liveFps in 10f..36f) {
-                            hfpsStatus = HalTagStatus.PARTIAL
+                            if (lastFpsDropWarning != null) {
+                                lastFpsDropWarning = null
+                                onFpsDropWarning(null)
+                            }
+                        } else if (metrics.liveFps in 10f..54.5f) {
+                            if (metrics.liveFps <= 36f) {
+                                hfpsStatus = HalTagStatus.PARTIAL
+                            }
+                            if (halConfig.hasExperimentalEnabled() && !slowMo120Active) {
+                                val warn = "FPS упал до ${"%.1f".format(metrics.liveFps)} из-за экспериментального ключа"
+                                if (lastFpsDropWarning != warn) {
+                                    lastFpsDropWarning = warn
+                                    onFpsDropWarning(warn)
+                                    addLog(warn, isError = true)
+                                }
+                            }
                             lastHalMessage = "Профиль ${activeProfile?.id?.title ?: "?"}: ${"%.1f".format(metrics.liveFps)} fps (AE=${aeText ?: "?"}, hfpsEcho=${hfpsEcho ?: "?"})"
                         }
                     }
@@ -834,17 +915,61 @@ class Camera2Engine(
 
     // ---- Dynamic Controls ----
 
-    fun updateVideoConfig(newResolution: VideoResolution, newFps: Int, newPipeline: RenderPipeline, isPhotoMode: Boolean) {
+    fun updateVideoConfig(
+        newResolution: VideoResolution,
+        newFps: Int,
+        newPipeline: RenderPipeline,
+        isPhotoMode: Boolean,
+        isLipSyncMode: Boolean = lipSyncModeActive,
+        isSlowMo120: Boolean = slowMo120Active
+    ) {
         val changed = newResolution != resolution ||
             newFps != targetFps ||
             newPipeline != pipeline ||
-            isPhotoMode != photoModeActive
+            isPhotoMode != photoModeActive ||
+            isSlowMo120 != slowMo120Active
         resolution = newResolution
         targetFps = newFps
         pipeline = newPipeline
         photoModeActive = isPhotoMode
-        if (changed && !isRecordingState) {
+        lipSyncModeActive = isLipSyncMode
+        slowMo120Active = isSlowMo120
+        if (changed && !isRecordingState && cameraDevice != null) {
             cameraHandler?.post { startProbeSequence() }
+            emitHalState()
+        }
+    }
+
+    fun updateHalConfig(newConfig: Cla6HalConfig) {
+        val old = halConfig
+        halConfig = newConfig
+        val sessionKeyChanged = old.antiVideoMode != newConfig.antiVideoMode ||
+            old.zoomEisMode != newConfig.zoomEisMode ||
+            old.singleYuvNrMode != newConfig.singleYuvNrMode ||
+            old.remosaic50MpEnabled != newConfig.remosaic50MpEnabled
+        if (cameraDevice == null || isRecordingState) return
+        if (sessionKeyChanged) {
+            cameraHandler?.post { startProbeSequence() }
+        } else {
+            applyRepeatingParam { builder, chars ->
+                val hasHwFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                val torchActive = (torchEnabled || newConfig.torchDutyPercent > 0 || newConfig.flashLuminanceValue > 0) && hasHwFlash
+                builder.set(
+                    CaptureRequest.FLASH_MODE,
+                    if (torchActive) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF
+                )
+                activeVendorStatus = Cla6VendorKeys.applyConfig(
+                    builder = builder,
+                    chars = chars,
+                    cameraId = currentCameraId,
+                    config = newConfig,
+                    isFront = isFront,
+                    isLipSyncMode = lipSyncModeActive,
+                    isSlowMo120 = slowMo120Active && !photoModeActive,
+                    isPhotoMode = photoModeActive,
+                    isSessionParams = false
+                )
+            }
             emitHalState()
         }
     }
@@ -1004,7 +1129,10 @@ class Camera2Engine(
             fpsMetrics = fpsMeter.snapshot(),
             glesVersion = glVersionText,
             glRenderer = glRendererText,
-            logs = synchronized(eventLogs) { eventLogs.toList() }
+            logs = synchronized(eventLogs) { eventLogs.toList() },
+            activeVendorKeysStatus = activeVendorStatus,
+            availableRequestKeyNames = activeReqKeyNames,
+            availableSessionKeyNames = activeSesKeyNames
         )
     }
 

@@ -3,11 +3,22 @@ package com.lipsync.cam60.model
 import android.net.Uri
 import android.util.Size
 
+enum class AppScreen {
+    HOME,
+    CAMERA,
+    HAL_SETTINGS
+}
+
 enum class CameraMode(val titleRu: String) {
     VIDEO("ВИДЕО"),
     LIPSYNC("ЛИПСИНГ"),
-    EFFECTS("ЭФФЕКТЫ"),
+    SLOWMO_120("120 FPS"),
     PHOTO("ФОТО")
+}
+
+enum class PreviewCropMode(val label: String) {
+    FIT_9_16("9:16 Fit"),
+    CROP("Crop")
 }
 
 enum class RenderPipeline(val labelRu: String, val shortLabel: String) {
@@ -79,6 +90,99 @@ enum class HfpsProfileId(val title: String, val summary: String) {
     E_FALLBACK_30("E", "Fallback 30 fps")
 }
 
+/**
+ * Persisted TECNO-CLA6 (Android 16 / mt6789) Camera2 vendor settings.
+ * Default values match the clean 60 fps LipSync preset.
+ */
+data class Cla6HalConfig(
+    // A. Core 60 fps & sharpness (safe for 60 fps)
+    val nr3dOff: Boolean = true,              // 3dnrmode = 0 (remove ISO 2313 skin smudge)
+    val forceFace3A: Boolean = true,          // forceface3a = 1 (AE/AF/AWB on face)
+    val eyeDetection: Boolean = true,         // eyeDetection = 1 (eye AF)
+    val humanDetection: Boolean = false,      // humanDetectionEnable = 0/1
+    val hwVideoFlip: Boolean = false,         // com.transsion.videoflip = 0/1
+    val hwYuvFlip: Boolean = false,           // com.transsion.yuvflip = 0/1
+
+    // B. Front dual flash / light (Device 1)
+    val torchDutyPercent: Int = 0,            // byte: 0..100 (customizedTorchDuty)
+    val flashLuminanceValue: Int = 0,         // int32: 0, 10, 100
+    val frontDualFlashColorTemp: Int = 0,     // int32: 0, 1, 2
+    val frontDualFlashStrengthMode: Int = 0,  // int32: 0, 1, 2
+    val ringFlashlightVendor: Boolean = false,// int32: 0, 1
+    val screenTorchStatus: Int = 0,           // int32: 0, 1, 2
+
+    // C. Pro / experimental modes (may lower FPS below 55!)
+    val faceBeautyMode: Int = 0,              // int32: 0..11
+    val faceBeautyLevel: Int = 0,             // int32: 0..6
+    val skinOptimizationMode: Boolean = false,// int32: 0, 1
+    val befMakeUpVideoMode: Boolean = false,  // int32: 0, 1
+    val singleBlurMode: Boolean = false,      // int32: 0, 1
+    val singleBlurLevel: Int = 5,             // int32: 1..10
+    val humanLightMode: Boolean = false,      // int32: 0, 1
+    val superNightVideoMode: Boolean = false, // int32: 0, 1
+    val camkitNightMode: Int = 0,             // int32: 0, 1, 2
+    val antiVideoMode: Boolean = false,       // int32 (ses+req): 0, 1
+    val zoomEisMode: Boolean = false,         // int32 (ses+req): 0, 1 (30 fps only)
+    val tranOisMode: Int = 0,                 // int32 (Device 0 req): 0, 1, 2
+    val singleYuvNrMode: Int = 0,             // int32 (ses+req): 0, 1, 2
+    val inSensorZoomMode: Boolean = false,    // int32: 0, 1
+    val remosaic50MpEnabled: Boolean = false, // int32: 0, 1 (8160x6120 photo)
+
+    // Telemetry strip visibility
+    val showIspTelemetry: Boolean = false
+) {
+    fun hasExperimentalEnabled(): Boolean {
+        return faceBeautyMode > 0 ||
+            skinOptimizationMode ||
+            befMakeUpVideoMode ||
+            singleBlurMode ||
+            humanLightMode ||
+            superNightVideoMode ||
+            camkitNightMode > 0 ||
+            zoomEisMode
+    }
+
+    fun lightPresetLabel(): String = when {
+        flashLuminanceValue >= 100 || torchDutyPercent >= 80 -> "100"
+        flashLuminanceValue >= 10 || torchDutyPercent >= 10 -> "10"
+        else -> "0"
+    }
+
+    companion object {
+        fun clean60Preset(keepTelemetry: Boolean = false): Cla6HalConfig = Cla6HalConfig(
+            nr3dOff = true,
+            forceFace3A = true,
+            eyeDetection = true,
+            showIspTelemetry = keepTelemetry
+        )
+    }
+}
+
+/**
+ * Live read-only ISP telemetry from CaptureResult (never written to CaptureRequest).
+ */
+data class IspTelemetry(
+    val fps: Float = 0f,
+    val iso: Int = 0,
+    val exposureTimeNs: Long = 0L,
+    val aeLuxIndex: Int? = null,
+    val awbCctK: Int? = null,
+    val colorTempK: Int? = null,
+    val brightnessValue: Int? = null,
+    val aeAvgBrightness: Int? = null
+) {
+    fun shutterLabel(): String {
+        if (exposureTimeNs <= 0L) return "—"
+        val denom = (1_000_000_000.0 / exposureTimeNs.toDouble()).toInt()
+        return if (denom >= 1) "1/${denom}s" else "${"%.2f".format(exposureTimeNs / 1_000_000_000.0)}s"
+    }
+
+    fun kelvinLabel(): String {
+        val k = awbCctK ?: colorTempK ?: return "—"
+        return "${k}K"
+    }
+}
+
 data class ProbeAttemptRecord(
     val profile: HfpsProfileId,
     val succeeded: Boolean,
@@ -143,7 +247,10 @@ data class HalDiagnosticState(
     val fpsMetrics: FpsMetrics = FpsMetrics(),
     val glesVersion: String = "—",
     val glRenderer: String = "—",
-    val logs: List<String> = emptyList()
+    val logs: List<String> = emptyList(),
+    val activeVendorKeysStatus: Map<String, String> = emptyMap(),
+    val availableRequestKeyNames: Set<String> = emptySet(),
+    val availableSessionKeyNames: Set<String> = emptySet()
 )
 
 data class MediaItem(
@@ -164,14 +271,20 @@ data class SavedToast(
 )
 
 data class CameraUiState(
+    val currentScreen: AppScreen = AppScreen.HOME,
+    val previousScreen: AppScreen = AppScreen.HOME,
     val hasCameraPermission: Boolean = false,
     val hasAudioPermission: Boolean = false,
     val hasNotificationPermission: Boolean = true,
     val mode: CameraMode = CameraMode.LIPSYNC,
+    val previewCropMode: PreviewCropMode = PreviewCropMode.FIT_9_16,
     val isFrontCamera: Boolean = true,
     val resolution: VideoResolution = VideoResolution.HD_1080,
     val targetFps: Int = 60,
     val pipeline: RenderPipeline = RenderPipeline.GL,
+    val halConfig: Cla6HalConfig = Cla6HalConfig(),
+    val telemetry: IspTelemetry = IspTelemetry(),
+    val fpsDropWarning: String? = null,
     val audioMode: AudioMode = AudioMode.MIC,
     val internalAudioReady: Boolean = false,
     val audioLevel: Float = 0f,
@@ -209,6 +322,8 @@ data class CameraUiState(
     val showFilterStrip: Boolean = false,
     val showDiagnostics: Boolean = false,
     val latestMedia: MediaItem? = null,
+    val recentMedia: List<MediaItem> = emptyList(),
+    val selectedPreviewMedia: MediaItem? = null,
     val showPreviewDialog: Boolean = false,
     val savedToast: SavedToast? = null,
     val errorBanner: String? = null,

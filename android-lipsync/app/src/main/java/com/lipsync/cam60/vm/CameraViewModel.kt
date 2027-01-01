@@ -14,14 +14,18 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.lipsync.cam60.audio.InternalAudioCaptureService
 import com.lipsync.cam60.camera.Camera2Engine
+import com.lipsync.cam60.camera.Cla6HalPrefs
 import com.lipsync.cam60.camera.MediaAnalyzer
+import com.lipsync.cam60.model.AppScreen
 import com.lipsync.cam60.model.AudioMode
 import com.lipsync.cam60.model.AutoStopOption
 import com.lipsync.cam60.model.CameraMode
 import com.lipsync.cam60.model.CameraUiState
+import com.lipsync.cam60.model.Cla6HalConfig
 import com.lipsync.cam60.model.FlashMode
 import com.lipsync.cam60.model.GlFilter
 import com.lipsync.cam60.model.MediaItem
+import com.lipsync.cam60.model.PreviewCropMode
 import com.lipsync.cam60.model.RenderPipeline
 import com.lipsync.cam60.model.SavedToast
 import com.lipsync.cam60.model.TimerOption
@@ -40,7 +44,8 @@ import kotlinx.coroutines.withContext
 
 class CameraViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val _state = MutableStateFlow(CameraUiState())
+    private val initialHalConfig = Cla6HalPrefs.load(application.applicationContext)
+    private val _state = MutableStateFlow(CameraUiState(halConfig = initialHalConfig))
     val state: StateFlow<CameraUiState> = _state.asStateFlow()
 
     private val musicSync = MusicSyncManager(application.applicationContext)
@@ -49,6 +54,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         context = application.applicationContext,
         onFpsUpdate = { metrics ->
             _state.update { it.copy(fpsMetrics = metrics) }
+        },
+        onTelemetryUpdate = { tel ->
+            _state.update { it.copy(telemetry = tel) }
+        },
+        onFpsDropWarning = { warn ->
+            _state.update { it.copy(fpsDropWarning = warn) }
         },
         onHalUpdate = { diag ->
             _state.update { it.copy(diagnostics = diag) }
@@ -83,8 +94,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private var startedTrackWithRecording = false
 
     init {
+        engine.updateHalConfig(initialHalConfig)
         engine.startThreadAndInspect()
-        refreshLatestMedia()
+        refreshRecentMedia()
 
         viewModelScope.launch {
             musicSync.trackState.collect { track ->
@@ -99,16 +111,217 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             InternalAudioCaptureService.isReady.collect { ready ->
                 _state.update { s ->
-                    s.copy(
-                        internalAudioReady = ready,
-                        audioMode = if (!ready && s.audioMode == AudioMode.INTERNAL && !s.isRecording) {
-                            s.audioMode
-                        } else s.audioMode
-                    )
+                    s.copy(internalAudioReady = ready)
                 }
             }
         }
     }
+
+    // ---- Navigation (App ALWAYS launches on HomeScreen!) ----
+
+    fun openLipSync() {
+        val safeCfg = _state.value.halConfig.copy(
+            nr3dOff = true,
+            forceFace3A = true,
+            eyeDetection = true
+        )
+        saveHalConfig(safeCfg)
+        _state.update {
+            it.copy(
+                mode = CameraMode.LIPSYNC,
+                isFrontCamera = true,
+                resolution = VideoResolution.HD_1080,
+                targetFps = 60,
+                showFilterStrip = false,
+                currentScreen = AppScreen.CAMERA,
+                previousScreen = AppScreen.HOME,
+                errorBanner = null
+            )
+        }
+        openEngineForCurrentState()
+        hapticTick()
+    }
+
+    fun openVideo60() {
+        _state.update {
+            it.copy(
+                mode = CameraMode.VIDEO,
+                resolution = VideoResolution.HD_1080,
+                targetFps = 60,
+                showFilterStrip = false,
+                currentScreen = AppScreen.CAMERA,
+                previousScreen = AppScreen.HOME,
+                errorBanner = null
+            )
+        }
+        openEngineForCurrentState()
+        hapticTick()
+    }
+
+    fun openSlowMo120() {
+        _state.update {
+            it.copy(
+                mode = CameraMode.SLOWMO_120,
+                resolution = VideoResolution.HD_720,
+                targetFps = 120,
+                showFilterStrip = false,
+                currentScreen = AppScreen.CAMERA,
+                previousScreen = AppScreen.HOME,
+                errorBanner = null
+            )
+        }
+        openEngineForCurrentState()
+        hapticTick()
+    }
+
+    fun openPhoto50Mp() {
+        val updated = _state.value.halConfig.copy(remosaic50MpEnabled = true)
+        saveHalConfig(updated)
+        _state.update {
+            it.copy(
+                mode = CameraMode.PHOTO,
+                showFilterStrip = false,
+                currentScreen = AppScreen.CAMERA,
+                previousScreen = AppScreen.HOME,
+                errorBanner = null
+            )
+        }
+        openEngineForCurrentState()
+        hapticTick()
+    }
+
+    fun openHalSettings() {
+        _state.update {
+            it.copy(
+                previousScreen = if (it.currentScreen == AppScreen.HAL_SETTINGS) it.previousScreen else it.currentScreen,
+                currentScreen = AppScreen.HAL_SETTINGS,
+                diagnostics = engine.getCurrentDiagnostics()
+            )
+        }
+        hapticTick()
+    }
+
+    fun navigateBackFromHalSettings() {
+        val back = _state.value.previousScreen
+        _state.update { it.copy(currentScreen = back) }
+        if (back == AppScreen.CAMERA && _state.value.hasCameraPermission) {
+            openEngineForCurrentState()
+        }
+        hapticTick()
+    }
+
+    fun navigateHome() {
+        cancelCountdown()
+        if (_state.value.isRecording) {
+            stopRecordingInternal()
+        }
+        levelSensor.stop()
+        engine.pauseAndClose()
+        _state.update {
+            it.copy(
+                currentScreen = AppScreen.HOME,
+                showQualityMenu = false,
+                showAudioPanel = false,
+                showQuickSettings = false,
+                showFilterStrip = false,
+                errorBanner = null
+            )
+        }
+        refreshRecentMedia()
+        hapticTick()
+    }
+
+    private fun openEngineForCurrentState() {
+        val s = _state.value
+        if (!s.hasCameraPermission) return
+        engine.updateHalConfig(s.halConfig)
+        engine.updateVideoConfig(
+            newResolution = s.resolution,
+            newFps = s.targetFps,
+            newPipeline = s.pipeline,
+            isPhotoMode = s.mode == CameraMode.PHOTO,
+            isLipSyncMode = s.mode == CameraMode.LIPSYNC,
+            isSlowMo120 = s.mode == CameraMode.SLOWMO_120
+        )
+        engine.openCamera(s.isFrontCamera)
+    }
+
+    // ---- CLA6 Vendor HAL Config ----
+
+    fun updateHalConfig(transform: (Cla6HalConfig) -> Cla6HalConfig) {
+        val next = transform(_state.value.halConfig)
+        saveHalConfig(next)
+        engine.updateHalConfig(next)
+        hapticTick()
+    }
+
+    fun resetHalToClean60() {
+        val clean = Cla6HalConfig.clean60Preset(keepTelemetry = _state.value.halConfig.showIspTelemetry)
+        saveHalConfig(clean)
+        engine.updateHalConfig(clean)
+        engine.setTorch(false)
+        _state.update {
+            it.copy(
+                flashMode = FlashMode.OFF,
+                fpsDropWarning = null,
+                resolution = VideoResolution.HD_1080,
+                targetFps = 60,
+                mode = if (it.mode == CameraMode.SLOWMO_120) CameraMode.LIPSYNC else it.mode
+            )
+        }
+        if (_state.value.currentScreen == AppScreen.CAMERA && _state.value.hasCameraPermission) {
+            openEngineForCurrentState()
+        }
+        showToast("Сброшено к чистым 60 fps")
+        hapticStrong()
+    }
+
+    fun toggleQuick3dnr() = updateHalConfig { it.copy(nr3dOff = !it.nr3dOff) }
+    fun toggleQuickEyeFocus() = updateHalConfig { it.copy(eyeDetection = !it.eyeDetection, forceFace3A = true) }
+    fun toggleIspTelemetry() = updateHalConfig { it.copy(showIspTelemetry = !it.showIspTelemetry) }
+
+    fun cycleQuickFrontLight() {
+        val cur = _state.value.halConfig.flashLuminanceValue
+        val nextLum = when {
+            cur <= 0 -> 10
+            cur <= 10 -> 100
+            else -> 0
+        }
+        updateHalConfig {
+            it.copy(
+                flashLuminanceValue = nextLum,
+                torchDutyPercent = nextLum
+            )
+        }
+        engine.setTorch(nextLum > 0)
+        _state.update {
+            it.copy(flashMode = if (nextLum > 0) FlashMode.LED_AND_RING else FlashMode.OFF)
+        }
+    }
+
+    fun togglePreviewCropMode() {
+        _state.update {
+            it.copy(
+                previewCropMode = if (it.previewCropMode == PreviewCropMode.FIT_9_16) {
+                    PreviewCropMode.CROP
+                } else {
+                    PreviewCropMode.FIT_9_16
+                }
+            )
+        }
+        hapticTick()
+    }
+
+    fun dismissFpsDropWarning() {
+        _state.update { it.copy(fpsDropWarning = null) }
+    }
+
+    private fun saveHalConfig(cfg: Cla6HalConfig) {
+        Cla6HalPrefs.save(getApplication(), cfg)
+        _state.update { it.copy(halConfig = cfg) }
+    }
+
+    // ---- Permissions & Lifecycle ----
 
     fun onPermissionsUpdated(cameraGranted: Boolean, audioGranted: Boolean, notifGranted: Boolean = true) {
         _state.update { s ->
@@ -119,8 +332,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 audioMode = if (!audioGranted && s.audioMode != AudioMode.MUTE) AudioMode.MUTE else s.audioMode
             )
         }
-        if (cameraGranted) {
-            engine.openCamera(_state.value.isFrontCamera)
+        if (cameraGranted && _state.value.currentScreen == AppScreen.CAMERA) {
+            openEngineForCurrentState()
         }
         musicSync.startListening()
     }
@@ -143,12 +356,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun onResume() {
         val s = _state.value
-        if (s.showLevel) levelSensor.start()
-        if (s.hasCameraPermission) {
-            engine.openCamera(s.isFrontCamera)
+        if (s.showLevel && s.currentScreen == AppScreen.CAMERA) levelSensor.start()
+        if (s.hasCameraPermission && s.currentScreen == AppScreen.CAMERA) {
+            openEngineForCurrentState()
         }
         musicSync.startListening()
-        refreshLatestMedia()
+        refreshRecentMedia()
     }
 
     fun onPause() {
@@ -166,21 +379,37 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setMode(mode: CameraMode) {
         if (_state.value.isRecording) return
+        val newRes = when (mode) {
+            CameraMode.SLOWMO_120 -> VideoResolution.HD_720
+            else -> VideoResolution.HD_1080
+        }
+        val newFps = when (mode) {
+            CameraMode.SLOWMO_120 -> 120
+            else -> 60
+        }
         _state.update {
             it.copy(
                 mode = mode,
-                showFilterStrip = if (mode == CameraMode.EFFECTS) true else false,
+                resolution = newRes,
+                targetFps = newFps,
                 showQualityMenu = false,
                 showAudioPanel = false,
                 showQuickSettings = false
             )
         }
         val s = _state.value
+        if (mode == CameraMode.LIPSYNC) {
+            val safe = s.halConfig.copy(nr3dOff = true, forceFace3A = true, eyeDetection = true)
+            saveHalConfig(safe)
+            engine.updateHalConfig(safe)
+        }
         engine.updateVideoConfig(
             newResolution = s.resolution,
             newFps = s.targetFps,
             newPipeline = s.pipeline,
-            isPhotoMode = mode == CameraMode.PHOTO
+            isPhotoMode = mode == CameraMode.PHOTO,
+            isLipSyncMode = mode == CameraMode.LIPSYNC,
+            isSlowMo120 = mode == CameraMode.SLOWMO_120
         )
         hapticTick()
     }
@@ -189,7 +418,14 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         if (_state.value.isRecording) return
         _state.update { it.copy(resolution = res) }
         val s = _state.value
-        engine.updateVideoConfig(res, s.targetFps, s.pipeline, s.mode == CameraMode.PHOTO)
+        engine.updateVideoConfig(
+            res,
+            s.targetFps,
+            s.pipeline,
+            s.mode == CameraMode.PHOTO,
+            s.mode == CameraMode.LIPSYNC,
+            s.mode == CameraMode.SLOWMO_120
+        )
         hapticTick()
     }
 
@@ -197,7 +433,14 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         if (_state.value.isRecording) return
         _state.update { it.copy(targetFps = fps) }
         val s = _state.value
-        engine.updateVideoConfig(s.resolution, fps, s.pipeline, s.mode == CameraMode.PHOTO)
+        engine.updateVideoConfig(
+            s.resolution,
+            fps,
+            s.pipeline,
+            s.mode == CameraMode.PHOTO,
+            s.mode == CameraMode.LIPSYNC,
+            s.mode == CameraMode.SLOWMO_120
+        )
         hapticTick()
     }
 
@@ -205,7 +448,14 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         if (_state.value.isRecording) return
         _state.update { it.copy(pipeline = pipeline) }
         val s = _state.value
-        engine.updateVideoConfig(s.resolution, s.targetFps, pipeline, s.mode == CameraMode.PHOTO)
+        engine.updateVideoConfig(
+            s.resolution,
+            s.targetFps,
+            pipeline,
+            s.mode == CameraMode.PHOTO,
+            s.mode == CameraMode.LIPSYNC,
+            s.mode == CameraMode.SLOWMO_120
+        )
         showToast(if (pipeline == RenderPipeline.DIRECT) "Режим Direct (без шейдеров)" else "Режим GL (OpenGL ES 3.2)")
         hapticTick()
     }
@@ -253,9 +503,6 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val next = !_state.value.mirrorFront
         _state.update { it.copy(mirrorFront = next) }
         engine.setMirrorFront(next)
-        if (_state.value.pipeline == RenderPipeline.DIRECT && _state.value.isFrontCamera) {
-            showToast("В Direct зеркало видно в превью; для MP4 выберите GL")
-        }
         hapticTick()
     }
 
@@ -267,7 +514,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleLevel() {
         val next = !_state.value.showLevel
         _state.update { it.copy(showLevel = next) }
-        if (next) levelSensor.start() else levelSensor.stop()
+        if (next && _state.value.currentScreen == AppScreen.CAMERA) levelSensor.start() else levelSensor.stop()
         hapticTick()
     }
 
@@ -411,7 +658,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         hapticTick()
     }
 
-    // ---- Panels (strictly mutually exclusive!) ----
+    // ---- Panels ----
 
     fun toggleQualityMenu() = _state.update {
         it.copy(showQualityMenu = !it.showQualityMenu, showAudioPanel = false, showQuickSettings = false)
@@ -432,6 +679,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleFilterStrip() = _state.update { it.copy(showFilterStrip = !it.showFilterStrip) }
+
     fun openDiagnostics() = _state.update {
         it.copy(
             showDiagnostics = true,
@@ -441,11 +689,16 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             diagnostics = engine.getCurrentDiagnostics()
         )
     }
+
     fun closeDiagnostics() = _state.update { it.copy(showDiagnostics = false) }
-    fun openPreview() {
-        if (_state.value.latestMedia != null) _state.update { it.copy(showPreviewDialog = true) }
+
+    fun openPreview(item: MediaItem? = _state.value.latestMedia) {
+        if (item != null) {
+            _state.update { it.copy(selectedPreviewMedia = item, showPreviewDialog = true) }
+        }
     }
-    fun closePreview() = _state.update { it.copy(showPreviewDialog = false) }
+
+    fun closePreview() = _state.update { it.copy(showPreviewDialog = false, selectedPreviewMedia = null) }
     fun dismissError() = _state.update { it.copy(errorBanner = null) }
 
     // ---- Shutter / Sync Recording ----
@@ -462,11 +715,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
         if (s.mode == CameraMode.PHOTO) {
             val sec = s.timerOption.seconds
-            if (sec > 0) {
-                startCountdown(sec) { capturePhotoInternal() }
-            } else {
-                capturePhotoInternal()
-            }
+            if (sec > 0) startCountdown(sec) { capturePhotoInternal() } else capturePhotoInternal()
             return
         }
 
@@ -475,7 +724,6 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             s.musicTrack.autoStartTrack
 
         if (shouldSyncTrack) {
-            // 1. Pause & rewind immediately to chosen start offset while app stays in foreground
             musicSync.seekToStartAndPause()
         }
 
@@ -533,14 +781,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             onSilenceDetected = {
                 _state.update {
                     it.copy(
-                        audioSilenceWarning = "Нет сигнала от плеера — переключись на Микро или сними ограничение захвата в ReVanced"
+                        audioSilenceWarning = "Нет сигнала от плеера — переключись на Микро или сними ограничение в ReVanced"
                     )
                 }
             }
         )
         if (!ok) return
 
-        // 2. Trigger YouTube Music play() at the exact moment 60 fps recording begins (foreground!)
         startedTrackWithRecording = syncPlayTrack
         if (syncPlayTrack) {
             musicSync.play()
@@ -606,7 +853,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 val summary = "Сохранено • ${a.width}×${a.height} • ${"%.1f".format(a.measuredFps)} fps • ${MediaAnalyzer.formatSizeMb(a.sizeBytes)}"
                 withContext(Dispatchers.Main) {
-                    _state.update { it.copy(latestMedia = item) }
+                    _state.update {
+                        it.copy(
+                            latestMedia = item,
+                            recentMedia = (listOf(item) + it.recentMedia.filterNot { m -> m.uri == item.uri }).take(12)
+                        )
+                    }
                     showToast(summary)
                 }
             } else {
@@ -628,14 +880,16 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             viewModelScope.launch {
                 _state.update { it.copy(isCapturingPhoto = false) }
                 if (uri != null) {
+                    val item = MediaItem(
+                        uri = uri,
+                        displayName = "Фото",
+                        isVideo = false,
+                        dateAddedSec = System.currentTimeMillis() / 1000L
+                    )
                     _state.update {
                         it.copy(
-                            latestMedia = MediaItem(
-                                uri = uri,
-                                displayName = "Фото",
-                                isVideo = false,
-                                dateAddedSec = System.currentTimeMillis() / 1000L
-                            )
+                            latestMedia = item,
+                            recentMedia = (listOf(item) + it.recentMedia).take(12)
                         )
                     }
                     showToast("Фото сохранено в DCIM/LipSyncCam")
@@ -646,22 +900,25 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun deleteLatestMedia() {
-        val item = _state.value.latestMedia ?: return
+    fun deleteSelectedMedia() {
+        val item = _state.value.selectedPreviewMedia ?: _state.value.latestMedia ?: return
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { getApplication<Application>().contentResolver.delete(item.uri, null, null) }
             withContext(Dispatchers.Main) {
-                _state.update { it.copy(showPreviewDialog = false) }
+                _state.update { it.copy(showPreviewDialog = false, selectedPreviewMedia = null) }
                 showToast("Дубль удалён")
-                refreshLatestMedia()
+                refreshRecentMedia()
             }
         }
     }
 
-    fun refreshLatestMedia() {
+    fun refreshRecentMedia() {
         viewModelScope.launch(Dispatchers.IO) {
             val resolver = getApplication<Application>().contentResolver
-            val found = runCatching {
+            val items = mutableListOf<MediaItem>()
+
+            // Videos
+            runCatching {
                 val projection = arrayOf(
                     MediaStore.Video.Media._ID,
                     MediaStore.Video.Media.DISPLAY_NAME,
@@ -675,10 +932,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                 val sel = "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?"
                 val args = arrayOf("%LipSyncCam%")
                 resolver.query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, projection, sel, args, sort)?.use { c ->
-                    if (c.moveToFirst()) {
+                    while (c.moveToNext() && items.size < 12) {
                         val id = c.getLong(0)
                         val uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
-                        MediaItem(
+                        items += MediaItem(
                             uri = uri,
                             displayName = c.getString(1) ?: "video.mp4",
                             isVideo = true,
@@ -688,11 +945,48 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                             sizeBytes = c.getLong(5),
                             dateAddedSec = c.getLong(6)
                         )
-                    } else null
+                    }
                 }
-            }.getOrNull()
+            }
+
+            // Photos
+            runCatching {
+                val projection = arrayOf(
+                    MediaStore.Images.Media._ID,
+                    MediaStore.Images.Media.DISPLAY_NAME,
+                    MediaStore.Images.Media.WIDTH,
+                    MediaStore.Images.Media.HEIGHT,
+                    MediaStore.Images.Media.SIZE,
+                    MediaStore.Images.Media.DATE_ADDED
+                )
+                val sort = "${MediaStore.Images.Media.DATE_ADDED} DESC"
+                val sel = "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?"
+                val args = arrayOf("%LipSyncCam%")
+                resolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, projection, sel, args, sort)?.use { c ->
+                    while (c.moveToNext() && items.size < 20) {
+                        val id = c.getLong(0)
+                        val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+                        items += MediaItem(
+                            uri = uri,
+                            displayName = c.getString(1) ?: "photo.jpg",
+                            isVideo = false,
+                            width = c.getInt(2),
+                            height = c.getInt(3),
+                            sizeBytes = c.getLong(4),
+                            dateAddedSec = c.getLong(5)
+                        )
+                    }
+                }
+            }
+
+            val sorted = items.sortedByDescending { it.dateAddedSec }.take(12)
             withContext(Dispatchers.Main) {
-                _state.update { it.copy(latestMedia = found) }
+                _state.update {
+                    it.copy(
+                        recentMedia = sorted,
+                        latestMedia = sorted.firstOrNull()
+                    )
+                }
             }
         }
     }
@@ -702,7 +996,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         val toast = SavedToast(text)
         _state.update { it.copy(savedToast = toast) }
         toastJob = viewModelScope.launch {
-            delay(3600)
+            delay(3400)
             _state.update { if (it.savedToast?.id == toast.id) it.copy(savedToast = null) else it }
         }
     }
