@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -41,6 +40,7 @@ import com.lipsync.cam60.camera.HalInspector
 import com.lipsync.cam60.model.HalDiagnosticState
 import com.lipsync.cam60.model.HalTagStatus
 import com.lipsync.cam60.ui.theme.CamColors
+import com.lipsync.cam60.ui.theme.CamShapes
 
 @Composable
 fun HalDiagnosticsDialog(
@@ -59,7 +59,7 @@ fun HalDiagnosticsDialog(
                 .background(CamColors.AmoledBlack)
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 12.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -67,18 +67,20 @@ fun HalDiagnosticsDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("Диагностика HAL", color = CamColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Диагностика HAL", color = CamColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Text(
                         "${Build.MANUFACTURER} ${Build.MODEL} • API ${Build.VERSION.SDK_INT}",
-                        color = CamColors.TextInactive,
+                        color = CamColors.TextSecondary,
                         fontSize = 11.5.sp
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LiquidGlassSurface(
-                        shape = CircleShape,
+                    SolidPanel(
+                        shape = CamShapes.Button,
+                        backgroundColor = CamColors.PanelActive,
+                        borderColor = CamColors.CameraGold,
                         modifier = Modifier
-                            .height(34.dp)
+                            .height(38.dp)
                             .clickable {
                                 val report = HalInspector.formatShareableReport(state)
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -89,20 +91,22 @@ fun HalDiagnosticsDialog(
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(CamIcons.Copy, null, tint = CamColors.CameraGold, modifier = Modifier.size(14.dp))
-                            Text("Скопировать", color = CamColors.CameraGold, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                            Text("Копировать", color = CamColors.CameraGold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
                     }
 
-                    LiquidGlassSurface(
-                        shape = CircleShape,
+                    SolidPanel(
+                        shape = CamShapes.Button,
+                        backgroundColor = CamColors.PanelFill,
+                        borderColor = CamColors.PanelBorder,
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(38.dp)
                             .clickable(onClick = onDismiss)
                     ) {
-                        Icon(CamIcons.Close, "Закрыть", tint = CamColors.TextPrimary, modifier = Modifier.size(16.dp))
+                        Icon(CamIcons.Close, "Закрыть", tint = CamColors.TextPrimary, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -137,7 +141,7 @@ fun HalDiagnosticsDialog(
 
                 DiagCard("История HfpsSessionProbe (adb: LipSync60)") {
                     if (state.probeHistory.isEmpty()) {
-                        Text("Попыток пока нет", color = CamColors.TextInactive, fontSize = 11.sp)
+                        Text("Попыток пока нет", color = CamColors.TextSecondary, fontSize = 11.sp)
                     } else {
                         state.probeHistory.takeLast(12).forEach { p ->
                             val c = if (p.succeeded) CamColors.FpsGreen else CamColors.RecordRed
@@ -149,7 +153,7 @@ fun HalDiagnosticsDialog(
                             )
                             Text(
                                 text = p.keySummary,
-                                color = CamColors.TextInactive,
+                                color = CamColors.TextSecondary,
                                 fontSize = 9.5.sp,
                                 fontFamily = FontFamily.Monospace
                             )
@@ -173,7 +177,7 @@ fun HalDiagnosticsDialog(
                     state.logs.takeLast(20).forEach { line ->
                         Text(
                             text = line,
-                            color = Color(0xFFD0D0D8),
+                            color = CamColors.TextPrimary,
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
                             lineHeight = 14.sp
@@ -190,13 +194,13 @@ private fun DiagCard(title: String, content: @Composable () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(PopoverRadius)
-            .background(Color(0xFF121214))
-            .border(0.5.dp, CamColors.GlassBorder, PopoverRadius)
-            .padding(13.dp),
+            .clip(CamShapes.Card)
+            .background(CamColors.PanelFill)
+            .border(1.dp, CamColors.PanelBorder, CamShapes.Card)
+            .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Text(title, color = CamColors.CameraGold, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+        Text(title, color = CamColors.CameraGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         content()
     }
 }
@@ -208,7 +212,7 @@ private fun DiagLine(label: String, value: String, valueColor: Color = CamColors
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.Top
     ) {
-        Text(label, color = CamColors.TextInactive, fontSize = 11.sp, modifier = Modifier.weight(0.42f))
+        Text(label, color = CamColors.TextSecondary, fontSize = 11.sp, modifier = Modifier.weight(0.42f))
         Text(
             text = value,
             color = valueColor,
@@ -225,7 +229,7 @@ private fun statusColor(status: HalTagStatus): Color = when (status) {
     HalTagStatus.FALLBACK_SCALAR -> CamColors.CameraGold
     HalTagStatus.PARTIAL -> CamColors.FpsAmber
     HalTagStatus.REJECTED -> CamColors.RecordRed
-    HalTagStatus.UNSUPPORTED, HalTagStatus.UNKNOWN -> CamColors.TextInactive
+    HalTagStatus.UNSUPPORTED, HalTagStatus.UNKNOWN -> CamColors.TextSecondary
 }
 
 private fun yn(flag: Boolean) = if (flag) "да" else "нет"

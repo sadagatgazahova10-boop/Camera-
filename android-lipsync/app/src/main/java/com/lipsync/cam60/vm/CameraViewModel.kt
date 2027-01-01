@@ -3,6 +3,7 @@ package com.lipsync.cam60.vm
 import android.app.Application
 import android.content.ContentUris
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -11,6 +12,7 @@ import android.provider.MediaStore
 import android.view.Surface
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.lipsync.cam60.audio.InternalAudioCaptureService
 import com.lipsync.cam60.camera.Camera2Engine
 import com.lipsync.cam60.camera.MediaAnalyzer
 import com.lipsync.cam60.model.AudioMode
@@ -24,6 +26,7 @@ import com.lipsync.cam60.model.RenderPipeline
 import com.lipsync.cam60.model.SavedToast
 import com.lipsync.cam60.model.TimerOption
 import com.lipsync.cam60.model.VideoResolution
+import com.lipsync.cam60.music.MusicSyncManager
 import com.lipsync.cam60.sensors.LevelSensor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,6 +42,8 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _state = MutableStateFlow(CameraUiState())
     val state: StateFlow<CameraUiState> = _state.asStateFlow()
+
+    private val musicSync = MusicSyncManager(application.applicationContext)
 
     private val engine = Camera2Engine(
         context = application.applicationContext,
@@ -75,22 +80,64 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private var timerJob: Job? = null
     private var recordingTickerJob: Job? = null
     private var toastJob: Job? = null
+    private var startedTrackWithRecording = false
 
     init {
         engine.startThreadAndInspect()
         refreshLatestMedia()
+
+        viewModelScope.launch {
+            musicSync.trackState.collect { track ->
+                _state.update { it.copy(musicTrack = track) }
+            }
+        }
+        viewModelScope.launch {
+            musicSync.syncOffsetMs.collect { offset ->
+                _state.update { it.copy(syncOffsetMs = offset) }
+            }
+        }
+        viewModelScope.launch {
+            InternalAudioCaptureService.isReady.collect { ready ->
+                _state.update { s ->
+                    s.copy(
+                        internalAudioReady = ready,
+                        audioMode = if (!ready && s.audioMode == AudioMode.INTERNAL && !s.isRecording) {
+                            s.audioMode
+                        } else s.audioMode
+                    )
+                }
+            }
+        }
     }
 
-    fun onPermissionsUpdated(cameraGranted: Boolean, audioGranted: Boolean) {
+    fun onPermissionsUpdated(cameraGranted: Boolean, audioGranted: Boolean, notifGranted: Boolean = true) {
         _state.update { s ->
             s.copy(
                 hasCameraPermission = cameraGranted,
                 hasAudioPermission = audioGranted,
-                audioMode = if (!audioGranted) AudioMode.MUTE else s.audioMode
+                hasNotificationPermission = notifGranted,
+                audioMode = if (!audioGranted && s.audioMode != AudioMode.MUTE) AudioMode.MUTE else s.audioMode
             )
         }
         if (cameraGranted) {
             engine.openCamera(_state.value.isFrontCamera)
+        }
+        musicSync.startListening()
+    }
+
+    fun onMediaProjectionResult(resultCode: Int, data: Intent?) {
+        val app = getApplication<Application>()
+        if (data != null) {
+            InternalAudioCaptureService.start(app, resultCode, data)
+            _state.update { it.copy(audioMode = AudioMode.INTERNAL, audioSilenceWarning = null) }
+            showToast("Внутренний звук активирован")
+        } else {
+            showToast("Захват звука не разрешён")
+            _state.update { s ->
+                if (s.audioMode == AudioMode.INTERNAL && !s.internalAudioReady) {
+                    s.copy(audioMode = if (s.hasAudioPermission) AudioMode.MIC else AudioMode.MUTE)
+                } else s
+            }
         }
     }
 
@@ -100,6 +147,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         if (s.hasCameraPermission) {
             engine.openCamera(s.isFrontCamera)
         }
+        musicSync.startListening()
         refreshLatestMedia()
     }
 
@@ -121,8 +169,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         _state.update {
             it.copy(
                 mode = mode,
-                showFilterStrip = if (mode == CameraMode.EFFECTS) true else it.showFilterStrip && mode != CameraMode.PHOTO,
-                showQualityMenu = false
+                showFilterStrip = if (mode == CameraMode.EFFECTS) true else false,
+                showQualityMenu = false,
+                showAudioPanel = false,
+                showQuickSettings = false
             )
         }
         val s = _state.value
@@ -221,9 +271,21 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         hapticTick()
     }
 
+    fun cycleTimerOption() {
+        val entries = TimerOption.entries
+        val next = entries[(entries.indexOf(_state.value.timerOption) + 1) % entries.size]
+        setTimerOption(next)
+    }
+
     fun setTimerOption(opt: TimerOption) {
         _state.update { it.copy(timerOption = opt) }
         hapticTick()
+    }
+
+    fun cycleAutoStopOption() {
+        val entries = AutoStopOption.entries
+        val next = entries[(entries.indexOf(_state.value.autoStopOption) + 1) % entries.size]
+        setAutoStopOption(next)
     }
 
     fun setAutoStopOption(opt: AutoStopOption) {
@@ -231,16 +293,83 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         hapticTick()
     }
 
-    fun toggleAudioMode() {
+    // ---- Audio & Music Sync ----
+
+    fun selectAudioMode(mode: AudioMode, requestInternalProjection: () -> Unit) {
         val s = _state.value
-        val next = if (s.audioMode == AudioMode.MIC_NO_FOCUS) AudioMode.MUTE else AudioMode.MIC_NO_FOCUS
-        if (next == AudioMode.MIC_NO_FOCUS && !s.hasAudioPermission) {
-            showToast("Нет разрешения на микрофон — включён режим «Без звука»")
-            return
+        if (mode == AudioMode.INTERNAL) {
+            if (!s.hasAudioPermission) {
+                showToast("Нужно разрешение на аудио для захвата")
+                return
+            }
+            if (InternalAudioCaptureService.activeProjection == null) {
+                requestInternalProjection()
+                return
+            }
+            _state.update { it.copy(audioMode = AudioMode.INTERNAL, audioSilenceWarning = null) }
+        } else if (mode == AudioMode.MIC) {
+            if (!s.hasAudioPermission) {
+                showToast("Нет разрешения на микрофон")
+                return
+            }
+            _state.update { it.copy(audioMode = AudioMode.MIC, audioSilenceWarning = null) }
+        } else {
+            _state.update { it.copy(audioMode = AudioMode.MUTE, audioSilenceWarning = null) }
         }
-        _state.update { it.copy(audioMode = next) }
         hapticTick()
     }
+
+    fun setSyncOffsetMs(ms: Int) {
+        musicSync.setSyncOffsetMs(ms)
+        hapticTick()
+    }
+
+    fun adjustSyncOffsetMs(delta: Int) {
+        musicSync.adjustSyncOffsetMs(delta)
+        hapticTick()
+    }
+
+    fun toggleAutoStartTrack() {
+        musicSync.setAutoStartTrack(!_state.value.musicTrack.autoStartTrack)
+        hapticTick()
+    }
+
+    fun toggleMusicPlayPause() {
+        musicSync.togglePlayPause()
+        hapticTick()
+    }
+
+    fun seekMusicToStart() {
+        musicSync.seekToStartOffset()
+        hapticTick()
+    }
+
+    fun setMusicStartOffsetMs(ms: Long) {
+        musicSync.setStartOffsetMs(ms)
+    }
+
+    fun rememberCurrentTrackMoment() {
+        musicSync.rememberCurrentPositionAsStart()
+        val label = MediaAnalyzer.formatDuration(_state.value.musicTrack.startOffsetMs)
+        showToast("Точка старта: $label")
+        hapticTick()
+    }
+
+    fun resetMusicStartOffset() {
+        musicSync.setStartOffsetMs(0L)
+        showToast("Точка старта: 00:00")
+        hapticTick()
+    }
+
+    fun refreshMusicSessions() {
+        musicSync.refreshSessions()
+    }
+
+    fun dismissSilenceWarning() {
+        _state.update { it.copy(audioSilenceWarning = null) }
+    }
+
+    // ---- Filters / Zoom / Exposure / Focus ----
 
     fun setFilter(filter: GlFilter) {
         _state.update { it.copy(activeFilter = filter) }
@@ -282,15 +411,36 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         hapticTick()
     }
 
-    // ---- Popovers ----
+    // ---- Panels (strictly mutually exclusive!) ----
 
-    fun toggleQualityMenu() = _state.update { it.copy(showQualityMenu = !it.showQualityMenu, showQuickSettings = false) }
-    fun closeQualityMenu() = _state.update { it.copy(showQualityMenu = false) }
-    fun toggleQuickSettings() = _state.update { it.copy(showQuickSettings = !it.showQuickSettings, showQualityMenu = false) }
-    fun closeQuickSettings() = _state.update { it.copy(showQuickSettings = false) }
+    fun toggleQualityMenu() = _state.update {
+        it.copy(showQualityMenu = !it.showQualityMenu, showAudioPanel = false, showQuickSettings = false)
+    }
+
+    fun toggleAudioPanel() = _state.update {
+        val opening = !it.showAudioPanel
+        if (opening) musicSync.refreshSessions()
+        it.copy(showAudioPanel = opening, showQualityMenu = false, showQuickSettings = false)
+    }
+
+    fun toggleQuickSettings() = _state.update {
+        it.copy(showQuickSettings = !it.showQuickSettings, showQualityMenu = false, showAudioPanel = false)
+    }
+
+    fun closeAllPanels() = _state.update {
+        it.copy(showQualityMenu = false, showAudioPanel = false, showQuickSettings = false)
+    }
+
     fun toggleFilterStrip() = _state.update { it.copy(showFilterStrip = !it.showFilterStrip) }
-    fun setFilterStripVisible(visible: Boolean) = _state.update { it.copy(showFilterStrip = visible) }
-    fun openDiagnostics() = _state.update { it.copy(showDiagnostics = true, showQuickSettings = false, diagnostics = engine.getCurrentDiagnostics()) }
+    fun openDiagnostics() = _state.update {
+        it.copy(
+            showDiagnostics = true,
+            showQualityMenu = false,
+            showAudioPanel = false,
+            showQuickSettings = false,
+            diagnostics = engine.getCurrentDiagnostics()
+        )
+    }
     fun closeDiagnostics() = _state.update { it.copy(showDiagnostics = false) }
     fun openPreview() {
         if (_state.value.latestMedia != null) _state.update { it.copy(showPreviewDialog = true) }
@@ -298,7 +448,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     fun closePreview() = _state.update { it.copy(showPreviewDialog = false) }
     fun dismissError() = _state.update { it.copy(errorBanner = null) }
 
-    // ---- Shutter / Recording ----
+    // ---- Shutter / Sync Recording ----
 
     fun onShutterClick() {
         val s = _state.value
@@ -320,11 +470,20 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        val shouldSyncTrack = s.mode == CameraMode.LIPSYNC &&
+            s.musicTrack.hasActivePlayer &&
+            s.musicTrack.autoStartTrack
+
+        if (shouldSyncTrack) {
+            // 1. Pause & rewind immediately to chosen start offset while app stays in foreground
+            musicSync.seekToStartAndPause()
+        }
+
         val sec = s.timerOption.seconds
         if (sec > 0) {
-            startCountdown(sec) { startRecordingInternal() }
+            startCountdown(sec) { startRecordingInternal(syncPlayTrack = shouldSyncTrack) }
         } else {
-            startRecordingInternal()
+            startRecordingInternal(syncPlayTrack = shouldSyncTrack)
         }
     }
 
@@ -347,22 +506,71 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(countdownRemaining = 0) }
     }
 
-    private fun startRecordingInternal() {
+    private fun startRecordingInternal(syncPlayTrack: Boolean) {
         val s = _state.value
-        val includeAudio = s.audioMode == AudioMode.MIC_NO_FOCUS && s.hasAudioPermission
-        val ok = engine.startRecording(includeAudio = includeAudio)
+        val effectiveAudioMode = when (s.audioMode) {
+            AudioMode.INTERNAL -> {
+                if (s.hasAudioPermission && InternalAudioCaptureService.activeProjection != null) {
+                    AudioMode.INTERNAL
+                } else if (s.hasAudioPermission) {
+                    showToast("Захват не запущен — пишу через Микро")
+                    AudioMode.MIC
+                } else {
+                    AudioMode.MUTE
+                }
+            }
+            AudioMode.MIC -> if (s.hasAudioPermission) AudioMode.MIC else AudioMode.MUTE
+            AudioMode.MUTE -> AudioMode.MUTE
+        }
+
+        val ok = engine.startRecording(
+            audioMode = effectiveAudioMode,
+            mediaProjection = InternalAudioCaptureService.activeProjection,
+            syncOffsetMs = s.syncOffsetMs,
+            onAudioLevel = { level ->
+                _state.update { it.copy(audioLevel = level) }
+            },
+            onSilenceDetected = {
+                _state.update {
+                    it.copy(
+                        audioSilenceWarning = "Нет сигнала от плеера — переключись на Микро или сними ограничение захвата в ReVanced"
+                    )
+                }
+            }
+        )
         if (!ok) return
+
+        // 2. Trigger YouTube Music play() at the exact moment 60 fps recording begins (foreground!)
+        startedTrackWithRecording = syncPlayTrack
+        if (syncPlayTrack) {
+            musicSync.play()
+        }
+
         hapticStrong()
-        _state.update { it.copy(isRecording = true, recordingElapsedMs = 0L, showQualityMenu = false, showQuickSettings = false) }
+        _state.update {
+            it.copy(
+                isRecording = true,
+                recordingElapsedMs = 0L,
+                audioLevel = 0f,
+                audioSilenceWarning = null,
+                showQualityMenu = false,
+                showAudioPanel = false,
+                showQuickSettings = false
+            )
+        }
 
         val startedAt = System.currentTimeMillis()
         val limitMs = s.autoStopOption.seconds * 1000L
+        val trackDur = s.musicTrack.durationMs
+        val trackStart = s.musicTrack.startOffsetMs
         recordingTickerJob?.cancel()
         recordingTickerJob = viewModelScope.launch {
             while (_state.value.isRecording) {
                 val elapsed = System.currentTimeMillis() - startedAt
                 _state.update { it.copy(recordingElapsedMs = elapsed) }
-                if (limitMs > 0L && elapsed >= limitMs) {
+                val hitTimerLimit = limitMs > 0L && elapsed >= limitMs
+                val hitTrackEnd = syncPlayTrack && trackDur > 0L && trackStart + elapsed >= trackDur
+                if (hitTimerLimit || hitTrackEnd) {
                     stopRecordingInternal()
                     break
                 }
@@ -374,8 +582,12 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     private fun stopRecordingInternal() {
         recordingTickerJob?.cancel()
         recordingTickerJob = null
+        if (startedTrackWithRecording) {
+            musicSync.pause()
+            startedTrackWithRecording = false
+        }
         hapticStrong()
-        _state.update { it.copy(isRecording = false, recordingElapsedMs = 0L) }
+        _state.update { it.copy(isRecording = false, recordingElapsedMs = 0L, audioLevel = 0f) }
 
         viewModelScope.launch(Dispatchers.IO) {
             val saved = engine.stopRecording()
@@ -530,6 +742,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        musicSync.release()
         levelSensor.stop()
         engine.release()
         super.onCleared()

@@ -1,12 +1,18 @@
 package com.lipsync.cam60.ui
 
 import android.app.Activity
+import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
+import android.media.projection.MediaProjectionManager
+import android.provider.Settings
 import android.view.Surface
 import android.view.TextureView
 import android.view.WindowManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,7 +20,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,7 +31,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,23 +57,27 @@ import com.lipsync.cam60.model.CameraMode
 import com.lipsync.cam60.model.CameraUiState
 import com.lipsync.cam60.model.FlashMode
 import com.lipsync.cam60.model.RenderPipeline
+import com.lipsync.cam60.ui.components.AudioMusicPanel
 import com.lipsync.cam60.ui.components.CountdownOverlay
 import com.lipsync.cam60.ui.components.FilterStrip
 import com.lipsync.cam60.ui.components.FocusReticleOverlay
 import com.lipsync.cam60.ui.components.HalDiagnosticsDialog
 import com.lipsync.cam60.ui.components.HorizontalLevelGauge
-import com.lipsync.cam60.ui.components.LiquidGlassSurface
-import com.lipsync.cam60.ui.components.ModeSwitcherPill
-import com.lipsync.cam60.ui.components.QualityPopover
+import com.lipsync.cam60.ui.components.ModeRow
+import com.lipsync.cam60.ui.components.MusicTrackStrip
+import com.lipsync.cam60.ui.components.QualityPanel
 import com.lipsync.cam60.ui.components.QuickSettingsPanel
 import com.lipsync.cam60.ui.components.RingLightOverlay
 import com.lipsync.cam60.ui.components.RuleOfThirdsGrid
-import com.lipsync.cam60.ui.components.SavedToastCapsule
+import com.lipsync.cam60.ui.components.SavedToastBanner
 import com.lipsync.cam60.ui.components.ShutterRow
+import com.lipsync.cam60.ui.components.SolidPanel
+import com.lipsync.cam60.ui.components.StatusBarChip
 import com.lipsync.cam60.ui.components.TopCameraBar
 import com.lipsync.cam60.ui.components.VideoPreviewDialog
-import com.lipsync.cam60.ui.components.ZoomPill
+import com.lipsync.cam60.ui.components.ZoomRow
 import com.lipsync.cam60.ui.theme.CamColors
+import com.lipsync.cam60.ui.theme.CamShapes
 import com.lipsync.cam60.vm.CameraViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -82,6 +90,31 @@ fun CameraScreen(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+
+    // MediaProjection launcher for AudioPlaybackCapture (internal music recording)
+    val projectionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            viewModel.onMediaProjectionResult(result.resultCode, result.data)
+        } else {
+            viewModel.onMediaProjectionResult(result.resultCode, null)
+        }
+    }
+
+    val requestInternalAudio: () -> Unit = {
+        val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        projectionLauncher.launch(mpm.createScreenCaptureIntent())
+    }
+
+    val openNotificationListenerSettings: () -> Unit = {
+        runCatching {
+            val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
+    }
 
     val ringLightActive = state.flashMode == FlashMode.RING || state.flashMode == FlashMode.LED_AND_RING
     DisposableEffect(ringLightActive, state.ringLightBrightness) {
@@ -127,26 +160,56 @@ fun CameraScreen(
 
     val expRange = (state.exposureMax - state.exposureMin).coerceAtLeast(1)
     val exposureNorm = ((state.exposureIndex - state.exposureMin).toFloat() / expRange.toFloat()).coerceIn(0f, 1f)
+    val showMusicStrip = state.mode == CameraMode.LIPSYNC || state.musicTrack.hasActivePlayer
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(CamColors.AmoledBlack)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+        verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // 1. Clean 9:16 Preview Surface (transparent status & navigation bars, pure AMOLED black frame)
+        // 1. Top Solid Symmetrical Bar (4 equal buttons, height 42.dp, 16.dp side padding)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            TopCameraBar(
+                state = state,
+                onQualityClick = viewModel::toggleQualityMenu,
+                onDiagnosticsClick = viewModel::openDiagnostics,
+                onAudioClick = viewModel::toggleAudioPanel,
+                onMenuClick = viewModel::toggleQuickSettings
+            )
+
+            if (showMusicStrip) {
+                MusicTrackStrip(
+                    track = state.musicTrack,
+                    onSeekStart = viewModel::seekMusicToStart,
+                    onTogglePlay = viewModel::toggleMusicPlayPause,
+                    onOpenAudioPanel = viewModel::toggleAudioPanel
+                )
+            }
+        }
+
+        // 2. Center Preview (clean 9:16 surface with overlaid dropdown panels & status chips)
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding(),
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
             contentAlignment = Alignment.Center
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp)
+                    .padding(horizontal = 16.dp)
                     .aspectRatio(9f / 16f)
-                    .clip(RoundedCornerShape(28.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(Color(0xFF0A0A0C))
                     .onSizeChanged { previewSize = it }
                     .pointerInput(Unit) {
@@ -156,12 +219,11 @@ fun CameraScreen(
                             }
                         }
                     }
-                    .pointerInput(state.showQualityMenu, state.showQuickSettings) {
+                    .pointerInput(state.showQualityMenu, state.showAudioPanel, state.showQuickSettings) {
                         detectTapGestures(
                             onTap = { offset ->
-                                if (state.showQualityMenu || state.showQuickSettings) {
-                                    viewModel.closeQualityMenu()
-                                    viewModel.closeQuickSettings()
+                                if (state.showQualityMenu || state.showAudioPanel || state.showQuickSettings) {
+                                    viewModel.closeAllPanels()
                                     return@detectTapGestures
                                 }
                                 focusX = offset.x
@@ -182,15 +244,6 @@ fun CameraScreen(
                                 viewModel.focusAt(nx, ny, lock = true)
                             }
                         )
-                    }
-                    .pointerInput(state.mode) {
-                        detectVerticalDragGestures { _, dragAmount ->
-                            if (dragAmount < -28f) {
-                                viewModel.setFilterStripVisible(true)
-                            } else if (dragAmount > 28f && state.mode != CameraMode.EFFECTS) {
-                                viewModel.setFilterStripVisible(false)
-                            }
-                        }
                     }
             ) {
                 var activeSurface by remember { mutableStateOf<Surface?>(null) }
@@ -235,24 +288,20 @@ fun CameraScreen(
                 if (state.showGrid) {
                     RuleOfThirdsGrid()
                 }
-
                 if (state.showLevel) {
                     HorizontalLevelGauge(
                         angleDeg = state.levelAngleDeg,
                         modifier = Modifier.align(Alignment.Center)
                     )
                 }
-
                 RingLightOverlay(
                     visible = ringLightActive,
                     brightness = state.ringLightBrightness,
                     warmth = state.ringLightWarmth
                 )
-
                 AnimatedVisibility(visible = state.flashPulse, enter = fadeIn(), exit = fadeOut()) {
                     Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.65f)))
                 }
-
                 FocusReticleOverlay(
                     visible = focusVisible,
                     xPx = focusX,
@@ -265,79 +314,35 @@ fun CameraScreen(
                         viewModel.setExposureIndex(idx)
                     }
                 )
-
                 CountdownOverlay(
                     secondsLeft = state.countdownRemaining,
                     modifier = Modifier.align(Alignment.Center)
                 )
-            }
-        }
 
-        // 2. Top Floating 36.dp Bar + Left-anchored 236.dp Quality Popover
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(top = 8.dp)
-                .align(Alignment.TopCenter),
-            horizontalAlignment = Alignment.Start
-        ) {
-            TopCameraBar(
-                state = state,
-                onQualityClick = viewModel::toggleQualityMenu,
-                onMicClick = viewModel::toggleAudioMode,
-                onFlashClick = viewModel::cycleFlashMode,
-                onMenuClick = viewModel::toggleQuickSettings,
-                onDiagnosticsClick = viewModel::openDiagnostics,
-                onUnlockAeAf = viewModel::unlockAeAf
-            )
+                StatusBarChip(
+                    state = state,
+                    onUnlockAeAf = viewModel::unlockAeAf,
+                    onDiagnosticsClick = viewModel::openDiagnostics,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 10.dp)
+                )
 
-            Spacer(Modifier.height(6.dp))
+                SavedToastBanner(
+                    message = state.savedToast?.message,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 10.dp)
+                )
 
-            QualityPopover(
-                visible = state.showQualityMenu,
-                resolution = state.resolution,
-                targetFps = state.targetFps,
-                liveFps = state.fpsMetrics.liveFps,
-                hfpsLabel = state.diagnostics.hfpsStatus.shortLabel,
-                pipeline = state.pipeline,
-                onSelectResolution = viewModel::setResolution,
-                onSelectFps = viewModel::setTargetFps,
-                onSelectPipeline = viewModel::setPipeline,
-                onOpenDiagnostics = viewModel::openDiagnostics
-            )
-
-            QuickSettingsPanel(
-                visible = state.showQuickSettings,
-                state = state,
-                onTimer = viewModel::setTimerOption,
-                onAutoStop = viewModel::setAutoStopOption,
-                onToggleFilters = {
-                    viewModel.closeQuickSettings()
-                    viewModel.toggleFilterStrip()
-                },
-                onToggleMirror = viewModel::toggleMirrorFront,
-                onToggleGrid = viewModel::toggleGrid,
-                onToggleLevel = viewModel::toggleLevel,
-                onCycleFlash = viewModel::cycleFlashMode,
-                onRingBrightness = viewModel::setRingLightBrightness,
-                onRingWarmth = viewModel::setRingLightWarmth,
-                onOpenDiagnostics = viewModel::openDiagnostics
-            )
-
-            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                SavedToastCapsule(message = state.savedToast?.message)
-            }
-
-            if (state.errorBanner != null) {
-                Spacer(Modifier.height(6.dp))
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    LiquidGlassSurface(
-                        shape = CircleShape,
-                        isMenu = true,
-                        borderColor = CamColors.GlassBorderSoft,
+                if (state.errorBanner != null) {
+                    SolidPanel(
+                        shape = CamShapes.Button,
+                        backgroundColor = Color(0xFF2B1D12),
+                        borderColor = CamColors.FpsAmber,
                         modifier = Modifier
-                            .padding(horizontal = 24.dp)
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
                             .clickable {
                                 viewModel.dismissError()
                                 viewModel.openDiagnostics()
@@ -346,24 +351,77 @@ fun CameraScreen(
                         Text(
                             text = "${state.errorBanner} • лог",
                             color = CamColors.FpsAmber,
-                            fontSize = 11.sp,
+                            fontSize = 11.5.sp,
                             maxLines = 1,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
                 }
             }
+
+            // Full-width symmetrical dropdown panels (always anchored cleanly with 16.dp margins)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+            ) {
+                QualityPanel(
+                    visible = state.showQualityMenu,
+                    resolution = state.resolution,
+                    targetFps = state.targetFps,
+                    liveFps = state.fpsMetrics.liveFps,
+                    hfpsLabel = state.diagnostics.hfpsStatus.shortLabel,
+                    pipeline = state.pipeline,
+                    onSelectResolution = viewModel::setResolution,
+                    onSelectFps = viewModel::setTargetFps,
+                    onSelectPipeline = viewModel::setPipeline,
+                    onOpenDiagnostics = viewModel::openDiagnostics
+                )
+
+                AudioMusicPanel(
+                    visible = state.showAudioPanel,
+                    state = state,
+                    onSelectAudioMode = { mode ->
+                        viewModel.selectAudioMode(mode, requestInternalAudio)
+                    },
+                    onOpenNotificationAccess = openNotificationListenerSettings,
+                    onRefreshSessions = viewModel::refreshMusicSessions,
+                    onToggleAutoStart = viewModel::toggleAutoStartTrack,
+                    onStartOffsetChange = viewModel::setMusicStartOffsetMs,
+                    onRememberCurrent = viewModel::rememberCurrentTrackMoment,
+                    onResetStart = viewModel::resetMusicStartOffset,
+                    onSelectSyncPreset = viewModel::setSyncOffsetMs,
+                    onAdjustSync = viewModel::adjustSyncOffsetMs,
+                    onDismissSilenceWarning = viewModel::dismissSilenceWarning
+                )
+
+                QuickSettingsPanel(
+                    visible = state.showQuickSettings,
+                    state = state,
+                    onCycleFlash = viewModel::cycleFlashMode,
+                    onToggleMirror = viewModel::toggleMirrorFront,
+                    onToggleGrid = viewModel::toggleGrid,
+                    onToggleLevel = viewModel::toggleLevel,
+                    onToggleFilters = {
+                        viewModel.closeAllPanels()
+                        viewModel.toggleFilterStrip()
+                    },
+                    onOpenDiagnostics = viewModel::openDiagnostics,
+                    onCycleTimer = viewModel::cycleTimerOption,
+                    onCycleAutoStop = viewModel::cycleAutoStopOption,
+                    onClose = viewModel::closeAllPanels,
+                    onRingBrightness = viewModel::setRingLightBrightness,
+                    onRingWarmth = viewModel::setRingLightWarmth
+                )
+            }
         }
 
-        // 3. Bottom Floating Control Cluster (clean, airy, zero harsh edge cuts)
+        // 3. Bottom Solid Symmetrical Cluster
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(bottom = 12.dp)
-                .align(Alignment.BottomCenter),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilterStrip(
                 visible = state.showFilterStrip && !state.isRecording,
@@ -374,7 +432,7 @@ fun CameraScreen(
                 onIntensityChange = viewModel::setFilterIntensity
             )
 
-            ZoomPill(
+            ZoomRow(
                 zoomRatio = state.zoomRatio,
                 maxZoom = state.maxZoomRatio,
                 onSelectZoom = viewModel::setZoom
@@ -388,14 +446,9 @@ fun CameraScreen(
                 onFlipClick = viewModel::switchCamera
             )
 
-            ModeSwitcherPill(
+            ModeRow(
                 activeMode = state.mode,
-                onSelectMode = viewModel::setMode,
-                modifier = Modifier.pointerInput(Unit) {
-                    detectVerticalDragGestures { _, drag ->
-                        if (drag < -24f) viewModel.toggleQuickSettings()
-                    }
-                }
+                onSelectMode = viewModel::setMode
             )
         }
     }

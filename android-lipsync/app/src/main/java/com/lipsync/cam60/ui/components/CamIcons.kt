@@ -282,6 +282,76 @@ object CamIcons {
         }
     }
 
+    val SkipPrev: ImageVector by lazy {
+        icon("SkipPrev") {
+            path(fill = White) {
+                moveTo(6f, 6f); lineTo(8f, 6f); lineTo(8f, 18f); lineTo(6f, 18f); close()
+                moveTo(18f, 6f); lineTo(9f, 12f); lineTo(18f, 18f); close()
+            }
+        }
+    }
+
+    val MusicNote: ImageVector by lazy {
+        icon("MusicNote") {
+            path(stroke = White, strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(9f, 18f); lineTo(9f, 5f); lineTo(19f, 3f); lineTo(19f, 16f)
+            }
+            path(fill = White) {
+                moveTo(9f, 18f); arcTo(3f, 2.5f, 0f, true, true, 8.99f, 18f)
+                moveTo(19f, 16f); arcTo(3f, 2.5f, 0f, true, true, 18.99f, 16f)
+            }
+        }
+    }
+
+    val Settings: ImageVector by lazy {
+        icon("Settings") {
+            path(stroke = White, strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round) {
+                moveTo(12f, 8.5f); arcTo(3.5f, 3.5f, 0f, true, true, 11.99f, 8.5f)
+                moveTo(12f, 2.5f); lineTo(12f, 5f); moveTo(12f, 19f); lineTo(12f, 21.5f)
+                moveTo(2.5f, 12f); lineTo(5f, 12f); moveTo(19f, 12f); lineTo(21.5f, 12f)
+                moveTo(5.3f, 5.3f); lineTo(7.1f, 7.1f); moveTo(16.9f, 16.9f); lineTo(18.7f, 18.7f)
+                moveTo(18.7f, 5.3f); lineTo(16.9f, 7.1f); moveTo(7.1f, 16.9f); lineTo(5.3f, 18.7f)
+            }
+        }
+    }
+
+    val Speaker: ImageVector by lazy {
+        icon("Speaker") {
+            path(stroke = White, strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(4f, 9f); lineTo(8f, 9f); lineTo(13f, 5f); lineTo(13f, 19f); lineTo(8f, 15f); lineTo(4f, 15f); close()
+                moveTo(16.5f, 8.5f); arcTo(5f, 5f, 0f, false, true, 16.5f, 15.5f)
+                moveTo(19.2f, 6f); arcTo(8.5f, 8.5f, 0f, false, true, 19.2f, 18f)
+            }
+        }
+    }
+
+    val Menu: ImageVector by lazy {
+        icon("Menu") {
+            path(stroke = White, strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round) {
+                moveTo(4f, 7f); lineTo(20f, 7f)
+                moveTo(4f, 12f); lineTo(20f, 12f)
+                moveTo(4f, 17f); lineTo(20f, 17f)
+            }
+        }
+    }
+
+    val Minus: ImageVector by lazy {
+        icon("Minus") {
+            path(stroke = White, strokeLineWidth = 2.2f, strokeLineCap = StrokeCap.Round) {
+                moveTo(6f, 12f); lineTo(18f, 12f)
+            }
+        }
+    }
+
+    val Plus: ImageVector by lazy {
+        icon("Plus") {
+            path(stroke = White, strokeLineWidth = 2.2f, strokeLineCap = StrokeCap.Round) {
+                moveTo(12f, 6f); lineTo(12f, 18f)
+                moveTo(6f, 12f); lineTo(18f, 12f)
+            }
+        }
+    }
+
     private fun icon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector {
         return ImageVector.Builder(
             name = name,

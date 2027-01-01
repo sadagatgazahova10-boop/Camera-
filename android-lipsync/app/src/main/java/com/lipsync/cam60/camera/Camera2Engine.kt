@@ -19,6 +19,7 @@ import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.ImageReader
+import android.media.projection.MediaProjection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -31,6 +32,7 @@ import android.util.Range
 import android.util.Size
 import android.view.Surface
 import com.lipsync.cam60.gl.GlCameraRenderer
+import com.lipsync.cam60.model.AudioMode
 import com.lipsync.cam60.model.CameraDeviceReport
 import com.lipsync.cam60.model.FpsMetrics
 import com.lipsync.cam60.model.GlFilter
@@ -666,7 +668,13 @@ class Camera2Engine(
 
     // ---- Recording (strictly landscape MediaCodec sizes!) ----
 
-    fun startRecording(includeAudio: Boolean): Boolean {
+    fun startRecording(
+        audioMode: AudioMode,
+        mediaProjection: MediaProjection?,
+        syncOffsetMs: Int,
+        onAudioLevel: (Float) -> Unit = {},
+        onSilenceDetected: () -> Unit = {}
+    ): Boolean {
         if (isRecordingState) return false
         val effectiveFps = if (sessionFallbackTo30) 30 else targetFps
         val encW = activeStreamSize.width
@@ -688,12 +696,16 @@ class Camera2Engine(
                     fps = effectiveFps,
                     bitrateBps = bitrate,
                     orientationHintDeg = 90,
-                    includeAudio = includeAudio
+                    audioMode = audioMode,
+                    mediaProjection = mediaProjection,
+                    syncOffsetMs = syncOffsetMs,
+                    onAudioLevel = onAudioLevel,
+                    onSilenceDetected = onSilenceDetected
                 )
                 glRenderer.attachEncoderSurface(encSurface, encW, encH) {}
                 isRecordingState = true
                 updateRecordStateVendorTag(1)
-                addLog("Старт GL ${encW}×${encH}@${effectiveFps}fps (hint=90°), ${bitrate / 1_000_000}Мбит/с")
+                addLog("Старт GL ${encW}×${encH}@${effectiveFps}fps (hint=90°), ${audioMode.shortLabel}, sync=${syncOffsetMs}мс")
                 true
             } else {
                 val orientationHint = sensorOrientation % 360
@@ -703,11 +715,15 @@ class Camera2Engine(
                     fps = effectiveFps,
                     bitrateBps = bitrate,
                     orientationHintDeg = orientationHint,
-                    includeAudio = includeAudio
+                    audioMode = audioMode,
+                    mediaProjection = mediaProjection,
+                    syncOffsetMs = syncOffsetMs,
+                    onAudioLevel = onAudioLevel,
+                    onSilenceDetected = onSilenceDetected
                 )
                 directEncoderSurface = encSurface
                 isRecordingState = true
-                addLog("Старт Direct ${encW}×${encH}@${effectiveFps}fps (hint=$orientationHint°)")
+                addLog("Старт Direct ${encW}×${encH}@${effectiveFps}fps (hint=$orientationHint°), ${audioMode.shortLabel}, sync=${syncOffsetMs}мс")
                 cameraHandler?.post { startProbeSequence() }
                 true
             }

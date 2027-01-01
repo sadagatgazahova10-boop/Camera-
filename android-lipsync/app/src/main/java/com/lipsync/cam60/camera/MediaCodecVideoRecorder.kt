@@ -6,11 +6,14 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.media.projection.MediaProjection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.Surface
+import com.lipsync.cam60.model.AudioMode
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -20,6 +23,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * Hardware H.264 (video/avc) 8-bit SDR BT.709 MP4 recorder targeting Instagram Reels & Snapchat.
  * Writes atomically to cacheDir, runs MediaExtractor analysis, then exports into DCIM/LipSyncCam/.
+ * Supports AudioMode.INTERNAL (AudioPlaybackCapture), AudioMode.MIC, and AudioMode.MUTE with
+ * unified monotonic PTS normalization and Bluetooth sync offset compensation.
  */
 class MediaCodecVideoRecorder(private val context: Context) {
 
@@ -44,7 +49,8 @@ class MediaCodecVideoRecorder(private val context: Context) {
     private var audioFormatReady = false
     private var firstVideoPtsUs = -1L
     private var firstAudioPtsUs = -1L
-    private var lastVideoPtsUs = 0L
+    private var lastVideoPtsUs = -1L
+    private var lastAudioPtsUs = -1L
 
     private var drainThread: Thread? = null
     private val recording = AtomicBoolean(false)
@@ -57,7 +63,11 @@ class MediaCodecVideoRecorder(private val context: Context) {
         fps: Int,
         bitrateBps: Int,
         orientationHintDeg: Int,
-        includeAudio: Boolean
+        audioMode: AudioMode,
+        mediaProjection: MediaProjection?,
+        syncOffsetMs: Int,
+        onAudioLevel: (Float) -> Unit = {},
+        onSilenceDetected: () -> Unit = {}
     ): Surface {
         check(!recording.get()) { "Recorder already active" }
 
@@ -93,7 +103,6 @@ class MediaCodecVideoRecorder(private val context: Context) {
         try {
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         } catch (_: Throwable) {
-            // Fallback without explicit profile/level if OEM encoder rejects AVCProfileHigh/4.2
             format.removeKeyCompat(MediaFormat.KEY_PROFILE)
             format.removeKeyCompat(MediaFormat.KEY_LEVEL)
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -105,6 +114,9 @@ class MediaCodecVideoRecorder(private val context: Context) {
         val mediaMuxer = MediaMuxer(tempFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         mediaMuxer.setOrientationHint(orientationHintDeg)
 
+        val wantAudio = audioMode != AudioMode.MUTE
+        val sessionStartBootNs = SystemClock.elapsedRealtimeNanos()
+
         synchronized(muxerLock) {
             videoTrackIndex = -1
             audioTrackIndex = -1
@@ -113,8 +125,9 @@ class MediaCodecVideoRecorder(private val context: Context) {
             audioFormatReady = false
             firstVideoPtsUs = -1L
             firstAudioPtsUs = -1L
-            lastVideoPtsUs = 0L
-            expectAudio = includeAudio
+            lastVideoPtsUs = -1L
+            lastAudioPtsUs = -1L
+            expectAudio = wantAudio
         }
 
         videoCodec = codec
@@ -127,17 +140,23 @@ class MediaCodecVideoRecorder(private val context: Context) {
             start()
         }
 
-        if (includeAudio) {
+        if (wantAudio) {
             val ar = AudioTrackRecorder(
+                audioMode = audioMode,
+                mediaProjection = mediaProjection,
+                syncOffsetMs = syncOffsetMs,
                 sampleRate = 48_000,
                 bitRate = 192_000,
+                sessionStartRealtimeNs = sessionStartBootNs,
                 onFormatChanged = { aFmt -> onTrackFormatReady(isVideo = false, aFmt) },
-                onEncodedSample = { buf, info -> writeSample(isVideo = false, buf, info) }
+                onEncodedSample = { buf, info -> writeSample(isVideo = false, buf, info) },
+                onAudioLevel = onAudioLevel,
+                onSilenceDetected = onSilenceDetected
             )
             if (ar.start()) {
                 audioRecorder = ar
             } else {
-                // Gracefully degrade to video-only if mic initialization failed
+                // Gracefully degrade to video-only if audio initialization failed
                 synchronized(muxerLock) {
                     expectAudio = false
                     tryStartMuxerLocked()
@@ -214,14 +233,19 @@ class MediaCodecVideoRecorder(private val context: Context) {
             if (isVideo) {
                 if (firstVideoPtsUs < 0L) firstVideoPtsUs = origInfo.presentationTimeUs
                 var pts = (origInfo.presentationTimeUs - firstVideoPtsUs).coerceAtLeast(0L)
-                if (pts <= lastVideoPtsUs && lastVideoPtsUs > 0L) {
+                if (lastVideoPtsUs >= 0L && pts <= lastVideoPtsUs) {
                     pts = lastVideoPtsUs + 1_000L
                 }
                 lastVideoPtsUs = pts
                 normalizedPts = pts
             } else {
                 if (firstAudioPtsUs < 0L) firstAudioPtsUs = origInfo.presentationTimeUs
-                normalizedPts = (origInfo.presentationTimeUs - firstAudioPtsUs).coerceAtLeast(0L)
+                var pts = (origInfo.presentationTimeUs - firstAudioPtsUs).coerceAtLeast(0L)
+                if (lastAudioPtsUs >= 0L && pts <= lastAudioPtsUs) {
+                    pts = lastAudioPtsUs + 1_000L
+                }
+                lastAudioPtsUs = pts
+                normalizedPts = pts
             }
 
             info.set(origInfo.offset, origInfo.size, normalizedPts, origInfo.flags)
@@ -232,11 +256,10 @@ class MediaCodecVideoRecorder(private val context: Context) {
     fun stopAndSaveToGallery(): RecordingResult? {
         if (!recording.getAndSet(false)) return null
 
-        // Stop audio first so it flushes cleanly
+        // Stop & release audio first so AudioRecord is NEVER held open between takes
         audioRecorder?.stop()
         audioRecorder = null
 
-        // Signal video EOS and flush remaining buffers
         val codec = videoCodec
         if (codec != null) {
             runCatching { codec.signalEndOfInputStream() }

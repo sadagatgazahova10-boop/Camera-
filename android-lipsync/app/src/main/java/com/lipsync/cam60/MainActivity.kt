@@ -49,13 +49,20 @@ class MainActivity : ComponentActivity() {
                         ?: hasPermission(Manifest.permission.CAMERA)
                     val mic = grants[Manifest.permission.RECORD_AUDIO]
                         ?: hasPermission(Manifest.permission.RECORD_AUDIO)
-                    viewModel.onPermissionsUpdated(cameraGranted = cam, audioGranted = mic)
+                    val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        grants[Manifest.permission.POST_NOTIFICATIONS]
+                            ?: hasPermission(Manifest.permission.POST_NOTIFICATIONS)
+                    } else true
+                    viewModel.onPermissionsUpdated(cameraGranted = cam, audioGranted = mic, notifGranted = notif)
                 }
 
                 LaunchedEffect(Unit) {
                     val cam = hasPermission(Manifest.permission.CAMERA)
                     val mic = hasPermission(Manifest.permission.RECORD_AUDIO)
-                    viewModel.onPermissionsUpdated(cameraGranted = cam, audioGranted = mic)
+                    val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        hasPermission(Manifest.permission.POST_NOTIFICATIONS)
+                    } else true
+                    viewModel.onPermissionsUpdated(cameraGranted = cam, audioGranted = mic, notifGranted = notif)
                 }
 
                 if (state.hasCameraPermission) {
@@ -63,12 +70,14 @@ class MainActivity : ComponentActivity() {
                 } else {
                     PermissionScreen(
                         onRequestPermissions = {
-                            multiPermissionLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.CAMERA,
-                                    Manifest.permission.RECORD_AUDIO
-                                )
+                            val perms = mutableListOf(
+                                Manifest.permission.CAMERA,
+                                Manifest.permission.RECORD_AUDIO
                             )
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                perms += Manifest.permission.POST_NOTIFICATIONS
+                            }
+                            multiPermissionLauncher.launch(perms.toTypedArray())
                         },
                         onRequestCameraOnly = {
                             multiPermissionLauncher.launch(arrayOf(Manifest.permission.CAMERA))

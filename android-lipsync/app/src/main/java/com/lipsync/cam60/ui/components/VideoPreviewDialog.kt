@@ -11,11 +11,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,11 +25,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -38,6 +39,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.lipsync.cam60.camera.MediaAnalyzer
 import com.lipsync.cam60.model.MediaItem
 import com.lipsync.cam60.ui.theme.CamColors
+import com.lipsync.cam60.ui.theme.CamShapes
 
 @Composable
 fun VideoPreviewDialog(
@@ -91,43 +93,63 @@ fun VideoPreviewDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
                     .align(Alignment.TopCenter),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                LiquidGlassSurface(shape = CircleShape, isMenu = true) {
-                    Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)) {
-                        Text(item.displayName, color = CamColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                SolidPanel(
+                    shape = CamShapes.Button,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = item.displayName,
+                            color = CamColors.TextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         if (item.width > 0) {
                             val fpsStr = if (item.measuredFps > 1f) " • ${"%.1f".format(item.measuredFps)} fps" else ""
                             val szStr = if (item.sizeBytes > 0) " • ${MediaAnalyzer.formatSizeMb(item.sizeBytes)}" else ""
-                            Text("${item.width}×${item.height}$fpsStr$szStr", color = CamColors.CameraGold, fontSize = 10.5.sp)
+                            Text(
+                                text = "${item.width}×${item.height}$fpsStr$szStr",
+                                color = CamColors.CameraGold,
+                                fontSize = 10.5.sp,
+                                style = TextStyle(fontFeatureSettings = "tnum")
+                            )
                         }
                     }
                 }
-                LiquidGlassSurface(
-                    shape = CircleShape,
-                    isMenu = true,
+                SolidPanel(
+                    shape = CamShapes.Button,
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(44.dp)
                         .clickable(onClick = onDismiss)
                 ) {
-                    Icon(CamIcons.Close, "Закрыть", tint = CamColors.TextPrimary, modifier = Modifier.size(17.dp))
+                    Icon(CamIcons.Close, "Закрыть", tint = CamColors.TextPrimary, modifier = Modifier.size(18.dp))
                 }
             }
 
-            LiquidGlassSurface(
-                shape = PopoverRadius,
-                isMenu = true,
+            SolidPanel(
+                shape = CamShapes.Card,
                 modifier = Modifier
+                    .fillMaxWidth()
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 16.dp)
+                    .padding(horizontal = 16.dp, vertical = 16.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (item.isVideo) {
@@ -143,7 +165,8 @@ fun VideoPreviewDialog(
                                     vv.start()
                                     isPlaying = true
                                 }
-                            }
+                            },
+                            modifier = Modifier.weight(1f)
                         )
                         PreviewAction(
                             icon = CamIcons.Replay,
@@ -154,12 +177,13 @@ fun VideoPreviewDialog(
                                     it.start()
                                     isPlaying = true
                                 }
-                            }
+                            },
+                            modifier = Modifier.weight(1f)
                         )
                     }
                     PreviewAction(
                         icon = CamIcons.Share,
-                        label = "Отправить",
+                        label = "Отпр.",
                         onClick = {
                             val share = Intent(Intent.ACTION_SEND).apply {
                                 type = if (item.isVideo) "video/mp4" else "image/jpeg"
@@ -167,24 +191,27 @@ fun VideoPreviewDialog(
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
                             runCatching { context.startActivity(Intent.createChooser(share, "Поделиться")) }
-                        }
+                        },
+                        modifier = Modifier.weight(1f)
                     )
                     PreviewAction(
                         icon = CamIcons.OpenInNew,
-                        label = "Галерея",
+                        label = "Файлы",
                         onClick = {
                             val view = Intent(Intent.ACTION_VIEW).apply {
                                 setDataAndType(item.uri, if (item.isVideo) "video/mp4" else "image/jpeg")
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
                             runCatching { context.startActivity(view) }
-                        }
+                        },
+                        modifier = Modifier.weight(1f)
                     )
                     PreviewAction(
                         icon = CamIcons.Delete,
                         label = "Удалить",
                         tint = CamColors.RecordRed,
-                        onClick = onDelete
+                        onClick = onDelete,
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
@@ -196,17 +223,24 @@ fun VideoPreviewDialog(
 private fun PreviewAction(
     icon: ImageVector,
     label: String,
-    tint: Color = CamColors.TextPrimary,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color = CamColors.TextPrimary
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .clip(InnerControlRadius)
+    SolidPanel(
+        shape = CamShapes.Button,
+        backgroundColor = Color(0xFF232328),
+        borderColor = CamColors.PanelBorder,
+        modifier = modifier
+            .height(52.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 4.dp)
     ) {
-        Icon(icon, label, tint = tint, modifier = Modifier.size(19.dp))
-        Text(label, color = tint, fontSize = 10.sp)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Icon(icon, label, tint = tint, modifier = Modifier.size(18.dp))
+            Text(label, color = tint, fontSize = 10.sp, maxLines = 1, softWrap = false)
+        }
     }
 }

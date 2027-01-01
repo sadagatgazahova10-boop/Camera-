@@ -37,9 +37,10 @@ enum class AutoStopOption(val seconds: Int, val label: String) {
     S60(60, "60с")
 }
 
-enum class AudioMode(val labelRu: String) {
-    MIC_NO_FOCUS("Микрофон (фон)"),
-    MUTE("Без звука")
+enum class AudioMode(val shortLabel: String, val labelRu: String) {
+    INTERNAL("Внутр", "Внутр (AudioPlaybackCapture)"),
+    MIC("Микро", "Микрофон (фон)"),
+    MUTE("Без зв.", "Без звука")
 }
 
 enum class FlashMode(val labelRu: String) {
@@ -93,6 +94,20 @@ data class FpsMetrics(
     val maxFps: Float = 0f,
     val sampleCount: Int = 0,
     val reportedAeRange: String = "—"
+)
+
+data class MusicTrackState(
+    val hasNotificationAccess: Boolean = false,
+    val hasActivePlayer: Boolean = false,
+    val packageName: String = "",
+    val appLabel: String = "",
+    val title: String = "",
+    val artist: String = "",
+    val durationMs: Long = 0L,
+    val positionMs: Long = 0L,
+    val isPlaying: Boolean = false,
+    val startOffsetMs: Long = 0L,
+    val autoStartTrack: Boolean = true
 )
 
 data class CameraDeviceReport(
@@ -151,12 +166,18 @@ data class SavedToast(
 data class CameraUiState(
     val hasCameraPermission: Boolean = false,
     val hasAudioPermission: Boolean = false,
+    val hasNotificationPermission: Boolean = true,
     val mode: CameraMode = CameraMode.LIPSYNC,
     val isFrontCamera: Boolean = true,
     val resolution: VideoResolution = VideoResolution.HD_1080,
     val targetFps: Int = 60,
     val pipeline: RenderPipeline = RenderPipeline.GL,
-    val audioMode: AudioMode = AudioMode.MIC_NO_FOCUS,
+    val audioMode: AudioMode = AudioMode.MIC,
+    val internalAudioReady: Boolean = false,
+    val audioLevel: Float = 0f,
+    val audioSilenceWarning: String? = null,
+    val syncOffsetMs: Int = 0,
+    val musicTrack: MusicTrackState = MusicTrackState(),
     val flashMode: FlashMode = FlashMode.OFF,
     val hasCameraFlash: Boolean = true,
     val ringLightBrightness: Float = 0.85f,
@@ -183,6 +204,7 @@ data class CameraUiState(
     val isCapturingPhoto: Boolean = false,
     val flashPulse: Boolean = false,
     val showQualityMenu: Boolean = false,
+    val showAudioPanel: Boolean = false,
     val showQuickSettings: Boolean = false,
     val showFilterStrip: Boolean = false,
     val showDiagnostics: Boolean = false,
