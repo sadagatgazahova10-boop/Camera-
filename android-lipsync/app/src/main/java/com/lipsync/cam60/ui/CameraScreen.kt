@@ -13,7 +13,6 @@ import android.view.TextureView
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -299,7 +298,11 @@ fun CameraScreen(
                     brightness = state.ringLightBrightness,
                     warmth = state.ringLightWarmth
                 )
-                AnimatedVisibility(visible = state.flashPulse, enter = fadeIn(), exit = fadeOut()) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = state.flashPulse,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
                     Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.65f)))
                 }
                 FocusReticleOverlay(
