@@ -20,7 +20,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,6 +44,7 @@ import com.lipsync.cam60.camera.HalInspector
 import com.lipsync.cam60.model.HalDiagnosticState
 import com.lipsync.cam60.model.HalTagStatus
 import com.lipsync.cam60.ui.theme.CamColors
+import com.lipsync.cam60.ui.theme.CamMetrics
 import com.lipsync.cam60.ui.theme.CamShapes
 
 @Composable
@@ -67,9 +72,9 @@ fun HalDiagnosticsDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("Диагностика HAL", color = CamColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("Диагностика HAL", color = CamColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "${Build.MANUFACTURER} ${Build.MODEL} • API ${Build.VERSION.SDK_INT}",
+                        "${Build.MANUFACTURER} ${Build.MODEL} · API ${Build.VERSION.SDK_INT}",
                         color = CamColors.TextSecondary,
                         fontSize = 11.5.sp
                     )
@@ -77,8 +82,8 @@ fun HalDiagnosticsDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SolidPanel(
                         shape = CamShapes.Button,
-                        backgroundColor = CamColors.PanelActive,
-                        borderColor = CamColors.CameraGold,
+                        backgroundColor = CamColors.PanelFill,
+                        borderColor = CamColors.PanelBorder,
                         modifier = Modifier
                             .height(38.dp)
                             .clickable {
@@ -93,20 +98,20 @@ fun HalDiagnosticsDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(CamIcons.Copy, null, tint = CamColors.CameraGold, modifier = Modifier.size(14.dp))
-                            Text("Копировать", color = CamColors.CameraGold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Icon(Icons.Rounded.ContentCopy, null, tint = CamColors.CameraGold, modifier = Modifier.size(15.dp))
+                            Text("Копировать", color = CamColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                         }
                     }
 
                     SolidPanel(
-                        shape = CamShapes.Button,
+                        shape = CircleShape,
                         backgroundColor = CamColors.PanelFill,
                         borderColor = CamColors.PanelBorder,
                         modifier = Modifier
                             .size(38.dp)
                             .clickable(onClick = onDismiss)
                     ) {
-                        Icon(CamIcons.Close, "Закрыть", tint = CamColors.TextPrimary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Close, "Закрыть", tint = CamColors.TextPrimary, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -120,9 +125,9 @@ fun HalDiagnosticsDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 DiagCard("Активная сессия") {
-                    DiagLine("Камера / режим", "Device ${state.activeCameraId} • ${state.pipeline.shortLabel}")
+                    DiagLine("Камера / режим", "Device ${state.activeCameraId} · ${state.pipeline.shortLabel}")
                     DiagLine("Цель FPS", "${state.targetFps} fps" + if (state.sessionFallbackTo30) " → fallback 30" else "")
-                    DiagLine("Профиль A–E", state.activeProfile?.let { "${it.title} • ${it.summary}" } ?: "—", CamColors.CameraGold)
+                    DiagLine("Профиль A–E", state.activeProfile?.let { "${it.title} · ${it.summary}" } ?: "—", CamColors.CameraGold)
                     DiagLine("hfpsMode", state.hfpsStatus.labelRu, statusColor(state.hfpsStatus))
                     DiagLine("autoFPSMode", state.autoFpsStatus.labelRu, statusColor(state.autoFpsStatus))
                     DiagLine("recordState", state.recordStateStatus.labelRu, statusColor(state.recordStateStatus))
@@ -135,7 +140,7 @@ fun HalDiagnosticsDialog(
                 DiagCard("SENSOR_TIMESTAMP FPS") {
                     DiagLine("Текущий", "${"%.1f".format(m.liveFps)} fps", fpsColor)
                     DiagLine("Min / Avg / Max", "${"%.1f".format(m.minFps)} / ${"%.1f".format(m.avgFps)} / ${"%.1f".format(m.maxFps)} fps")
-                    DiagLine("Кадров / AE", "${m.sampleCount} • ${m.reportedAeRange}")
+                    DiagLine("Кадров / AE", "${m.sampleCount} · ${m.reportedAeRange}")
                     DiagLine("OpenGL", "${state.glRenderer} (${state.glesVersion})")
                 }
 
@@ -196,11 +201,11 @@ private fun DiagCard(title: String, content: @Composable () -> Unit) {
             .fillMaxWidth()
             .clip(CamShapes.Card)
             .background(CamColors.PanelFill)
-            .border(1.dp, CamColors.PanelBorder, CamShapes.Card)
+            .border(CamMetrics.Hairline, CamColors.PanelBorder, CamShapes.Card)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Text(title, color = CamColors.CameraGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Text(title, color = CamColors.TextSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
         content()
     }
 }

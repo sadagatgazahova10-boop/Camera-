@@ -13,20 +13,23 @@ import android.view.TextureView
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,6 +40,33 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.AutoFixOff
+import androidx.compose.material.icons.rounded.Brightness7
+import androidx.compose.material.icons.rounded.DataObject
+import androidx.compose.material.icons.rounded.FlashOff
+import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.Flip
+import androidx.compose.material.icons.rounded.FlipCameraAndroid
+import androidx.compose.material.icons.rounded.Grid3x3
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RemoveRedEye
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.SlowMotionVideo
+import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,11 +82,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
@@ -73,33 +108,32 @@ import com.lipsync.cam60.model.FlashMode
 import com.lipsync.cam60.model.PreviewCropMode
 import com.lipsync.cam60.model.RenderPipeline
 import com.lipsync.cam60.ui.components.AudioMusicPanel
-import com.lipsync.cam60.ui.components.CamIcons
 import com.lipsync.cam60.ui.components.CountdownOverlay
-import com.lipsync.cam60.ui.components.FilterStrip
 import com.lipsync.cam60.ui.components.FocusReticleOverlay
 import com.lipsync.cam60.ui.components.HalDiagnosticsDialog
 import com.lipsync.cam60.ui.components.HorizontalLevelGauge
-import com.lipsync.cam60.ui.components.ModeRow
 import com.lipsync.cam60.ui.components.QualityPanel
 import com.lipsync.cam60.ui.components.RingLightOverlay
 import com.lipsync.cam60.ui.components.RuleOfThirdsGrid
-import com.lipsync.cam60.ui.components.ShutterRow
 import com.lipsync.cam60.ui.components.SolidPanel
 import com.lipsync.cam60.ui.components.VideoPreviewDialog
-import com.lipsync.cam60.ui.components.ZoomRow
 import com.lipsync.cam60.ui.theme.CamColors
+import com.lipsync.cam60.ui.theme.CamMetrics
 import com.lipsync.cam60.ui.theme.CamShapes
+import com.lipsync.cam60.ui.theme.ExpressiveSprings
 import com.lipsync.cam60.vm.CameraViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private val CamTnum = TextStyle(fontFeatureSettings = "tnum")
 
 /**
- * Strict 4-slot Column CameraScreen for TECNO Camon 30S Pro (TECNO-CLA6, Android 16 / API 36).
- * ZERO buttons ever overlap the face! TextureView is strictly clipped inside Box.weight(1f).clipToBounds().
+ * Minimalist Leica LUX / Halide / Final Cut Camera viewfinder.
+ * Strict Column layout: ZERO panels overlap the face!
+ * TextureView is strictly clipped inside Box.weight(1f).clipToBounds().
  */
 @Composable
 fun CameraScreen(
@@ -178,13 +212,25 @@ fun CameraScreen(
     val expRange = (state.exposureMax - state.exposureMin).coerceAtLeast(1)
     val exposureNorm = ((state.exposureIndex - state.exposureMin).toFloat() / expRange.toFloat()).coerceIn(0f, 1f)
     val liveFps = state.fpsMetrics.liveFps
-    val fpsColor = when {
+    val fpsInt = liveFps.roundToInt()
+    val fpsDotColor = when {
         liveFps >= 55f -> CamColors.FpsGreen
         liveFps >= 10f -> CamColors.FpsAmber
         else -> CamColors.TextSecondary
     }
-    val qualityLabel = when (state.mode) {
-        CameraMode.PHOTO -> if (state.halConfig.remosaic50MpEnabled) "50MP" else "ФОТО"
+    val lightIcon = when {
+        ringLightActive -> Icons.Rounded.Brightness7
+        state.halConfig.flashLuminanceValue > 0 -> Icons.Rounded.FlashOn
+        else -> Icons.Rounded.FlashOff
+    }
+    val lightActive = ringLightActive || state.halConfig.flashLuminanceValue > 0
+    val audioIcon = when (state.audioMode) {
+        AudioMode.INTERNAL -> Icons.Rounded.VolumeUp
+        AudioMode.MIC -> Icons.Rounded.Mic
+        AudioMode.MUTE -> Icons.Rounded.VolumeOff
+    }
+    val qualityChip = when (state.mode) {
+        CameraMode.PHOTO -> if (state.halConfig.remosaic50MpEnabled) "50MP" else "JPG"
         CameraMode.SLOWMO_120 -> "720·120"
         else -> "${state.resolution.shortLabel}·${state.targetFps}"
     }
@@ -197,129 +243,103 @@ fun CameraScreen(
             .navigationBarsPadding(),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // SLOT 1 — Top Bar (fixed 48.dp, 16.dp side padding, 4 equal weight(1f) buttons, gap 8.dp)
+        // 1. Minimal Icon Top Bar (48.dp, 16.dp side padding)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = CamMetrics.ScreenPadding),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            TopSlotButton(
-                text = "Назад",
-                icon = CamIcons.ArrowBack,
-                active = false,
-                onClick = viewModel::navigateHome,
-                modifier = Modifier.weight(1f)
+            TopIconCircle(
+                icon = Icons.Rounded.ArrowBack,
+                contentDesc = "Назад",
+                tint = CamColors.TextPrimary,
+                onClick = viewModel::navigateHome
             )
-            TopSlotButton(
-                text = qualityLabel,
-                active = state.showQualityMenu,
-                onClick = viewModel::toggleQualityMenu,
-                modifier = Modifier.weight(1f)
-            )
-            TopSlotButton(
-                text = if (liveFps > 0.5f) "${"%.1f".format(liveFps)}" else "—",
-                textColor = fpsColor,
-                active = false,
-                onClick = viewModel::openDiagnostics,
-                modifier = Modifier.weight(1f)
-            )
-            TopSlotButton(
-                text = "HAL",
-                icon = CamIcons.Sliders,
-                active = false,
-                onClick = viewModel::openHalSettings,
-                modifier = Modifier.weight(1f)
-            )
-        }
 
-        // SLOT 2 — Track Strip (ONLY in LIPSYNC mode, fixed 42.dp, strictly OUTSIDE camera window)
-        if (state.mode == CameraMode.LIPSYNC) {
-            val track = state.musicTrack
-            SolidPanel(
-                shape = CamShapes.Button,
-                backgroundColor = CamColors.PanelFill,
-                borderColor = if (track.isPlaying) CamColors.CameraGold else CamColors.PanelBorder,
+            // Compact quality chip (1080·60)
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .height(42.dp)
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(CamColors.PanelFill)
+                    .border(CamMetrics.Hairline, CamColors.PanelBorder, RoundedCornerShape(10.dp))
+                    .clickable(onClick = viewModel::toggleQualityMenu)
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = 10.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = when {
-                                track.hasActivePlayer -> track.title.ifBlank { track.appLabel }
-                                !track.hasNotificationAccess -> "Нет доступа к плееру"
-                                else -> "Открой YouTube Music"
-                            },
-                            color = CamColors.TextPrimary,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val pos = MediaAnalyzer.formatDuration(track.positionMs)
-                        val dur = if (track.durationMs > 0L) MediaAnalyzer.formatDuration(track.durationMs) else "--:--"
-                        Text(
-                            text = if (track.hasActivePlayer) "$pos / $dur" else "Нажми ±мс для настройки",
-                            color = CamColors.TextSecondary,
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            style = CamTnum
-                        )
-                    }
-                    StripSquareBtn(
-                        icon = CamIcons.SkipPrev,
-                        contentDesc = "К старту",
-                        active = false,
-                        onClick = viewModel::seekMusicToStart
-                    )
-                    StripSquareBtn(
-                        icon = if (track.isPlaying) CamIcons.Pause else CamIcons.Play,
-                        contentDesc = if (track.isPlaying) "Пауза" else "Пуск",
-                        active = track.isPlaying,
-                        onClick = viewModel::toggleMusicPlayPause
-                    )
-                    SolidPanel(
-                        shape = RoundedCornerShape(9.dp),
-                        backgroundColor = if (state.showAudioPanel) CamColors.PanelActive else CamColors.AmoledBlack,
-                        borderColor = if (state.showAudioPanel) CamColors.CameraGold else CamColors.PanelBorder,
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clickable(onClick = viewModel::toggleAudioPanel)
-                    ) {
-                        Text(
-                            text = "±мс",
-                            color = if (state.showAudioPanel) CamColors.CameraGold else CamColors.TextPrimary,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                            style = CamTnum
-                        )
-                    }
-                }
+                Text(
+                    text = qualityChip,
+                    color = CamColors.TextPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
+                    style = CamTnum
+                )
             }
+
+            // Live FPS: 6.dp dot + number only
+            Row(
+                modifier = Modifier
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = viewModel::openDiagnostics)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(fpsDotColor)
+                )
+                Text(
+                    text = if (fpsInt > 0) "$fpsInt" else "—",
+                    color = CamColors.TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    style = CamTnum
+                )
+            }
+
+            // Light cycle (0 -> 10 -> 100 -> screen ring -> 0)
+            TopIconCircle(
+                icon = lightIcon,
+                contentDesc = "Свет",
+                tint = if (lightActive) CamColors.CameraGold else CamColors.TextPrimary,
+                onClick = viewModel::cycleQuickCameraLight
+            )
+
+            // Audio indicator (opens audio/BT sheet)
+            TopIconCircle(
+                icon = audioIcon,
+                contentDesc = "Звук",
+                tint = if (state.audioMode == AudioMode.INTERNAL) CamColors.CameraGold else CamColors.TextPrimary,
+                onClick = viewModel::toggleAudioPanel
+            )
+
+            // 4x2 Quick Settings Icon Grid
+            TopIconCircle(
+                icon = Icons.Rounded.MoreHoriz,
+                contentDesc = "Меню",
+                tint = if (state.showQuickSettings) CamColors.CameraGold else CamColors.TextPrimary,
+                onClick = viewModel::toggleQuickSettings
+            )
         }
 
-        // SLOT 3 — STRICTLY SEPARATE CAMERA WINDOW (NO buttons over the face!)
+        // 2. Camera Window (strictly separate Box.weight(1f).clipToBounds(), ZERO buttons over face!)
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 2.dp)
-                .clip(RoundedCornerShape(18.dp))
+                .padding(horizontal = 12.dp)
+                .clip(CamShapes.Preview)
                 .clipToBounds()
                 .background(CamColors.PureBlack),
             contentAlignment = Alignment.Center
@@ -332,7 +352,6 @@ fun CameraScreen(
                 val maxH = maxHeight
                 val isFit916 = state.previewCropMode == PreviewCropMode.FIT_9_16
 
-                // Exact 9:16 portrait container in Fit mode (1:1 match with recorded MP4, ZERO stretching!)
                 val targetModifier = if (isFit916) {
                     val ratio = 9f / 16f
                     val widthFromHeight = maxH * ratio
@@ -382,7 +401,6 @@ fun CameraScreen(
                 ) {
                     var activeSurface by remember { mutableStateOf<Surface?>(null) }
 
-                    // ONLY TextureView (NOT SurfaceView!) for exact clipping & Matrix transforms
                     AndroidView(
                         factory = { ctx ->
                             TextureView(ctx).apply {
@@ -456,12 +474,41 @@ fun CameraScreen(
                         enter = fadeIn(),
                         exit = fadeOut()
                     ) {
-                        Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.6f)))
+                        Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.55f)))
                     }
                 }
             }
 
-            // Thin glowing Ring Light border strictly on inner edge of Box (never covers face!)
+            // Tiny red REC dot + timer at top-center while recording ONLY
+            if (state.isRecording) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0x99000000))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(CamColors.RecordRed)
+                    )
+                    Text(
+                        text = MediaAnalyzer.formatDuration(state.recordingElapsedMs),
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        style = CamTnum
+                    )
+                }
+            }
+
             RingLightOverlay(
                 visible = ringLightActive,
                 brightness = state.ringLightBrightness,
@@ -469,196 +516,126 @@ fun CameraScreen(
             )
         }
 
-        // Compact 1-line Telemetry / Status Strip (24.dp, strictly BELOW camera window, ABOVE bottom panel)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(24.dp)
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            when {
-                state.isRecording -> {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(CamColors.RecordRed)
-                        )
-                        Text(
-                            text = "REC ${MediaAnalyzer.formatDuration(state.recordingElapsedMs)}",
-                            color = CamColors.RecordRed,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            softWrap = false,
-                            style = CamTnum
-                        )
-                        if (state.audioMode != AudioMode.MUTE) {
-                            Box(
-                                modifier = Modifier
-                                    .width(42.dp)
-                                    .height(5.dp)
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(CamColors.PanelActive)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .fillMaxWidth(state.audioLevel.coerceIn(0.05f, 1f))
-                                        .background(if (state.audioLevel > 0.85f) CamColors.RecordRed else CamColors.FpsGreen)
-                                )
-                            }
-                        }
-                    }
-                }
-                state.fpsDropWarning != null -> {
-                    Text(
-                        text = state.fpsDropWarning,
-                        color = CamColors.FpsAmber,
-                        fontSize = 10.5.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable(onClick = viewModel::openHalSettings),
-                        style = CamTnum
-                    )
-                }
-                state.errorBanner != null -> {
-                    Text(
-                        text = "${state.errorBanner} • лог",
-                        color = CamColors.FpsAmber,
-                        fontSize = 10.5.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable {
-                                viewModel.dismissError()
-                                viewModel.openDiagnostics()
-                            }
-                    )
-                }
-                state.savedToast != null -> {
-                    Text(
-                        text = state.savedToast.message,
-                        color = CamColors.FpsGreen,
-                        fontSize = 10.5.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                        style = CamTnum
-                    )
-                }
-                state.aeAfLocked -> {
-                    Text(
-                        text = "AE/AF LOCK • сброс",
-                        color = CamColors.CameraGold,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable(onClick = viewModel::unlockAeAf)
-                    )
-                }
-                state.halConfig.showIspTelemetry -> {
-                    val t = state.telemetry
-                    val luxStr = t.aeLuxIndex?.let { " • Lux $it" } ?: ""
-                    Text(
-                        text = "${"%.1f".format(t.fps)} fps • ISO ${t.iso} • ${t.shutterLabel()} • ${t.kelvinLabel()}$luxStr",
-                        color = CamColors.TextSecondary,
-                        fontSize = 10.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                        style = CamTnum
-                    )
-                }
-                else -> {
-                    Spacer(Modifier.weight(1f))
-                }
-            }
-
-            // Fit / Crop toggle strictly outside camera window
+        // Optional ultra-thin 10.sp HUD Telemetry line (strictly BELOW camera Box, never on face)
+        if (state.halConfig.showIspTelemetry) {
+            val t = state.telemetry
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(CamColors.PanelFill)
-                    .border(1.dp, CamColors.PanelBorder, RoundedCornerShape(6.dp))
-                    .clickable(onClick = viewModel::togglePreviewCropMode)
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = CamMetrics.ScreenPadding),
+                contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = state.previewCropMode.label,
-                    color = CamColors.TextPrimary,
+                    text = "ISO ${t.iso}   ${t.shutterLabel()}   ${t.kelvinLabel()}   ${"%.1f".format(t.fps)}",
+                    color = CamColors.TextSecondary,
                     fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontFamily = FontFamily.Monospace,
                     maxLines = 1,
                     softWrap = false,
                     style = CamTnum
                 )
             }
+        }
 
-            // Optional Effects filter strip toggle strictly outside camera window
-            Box(
+        // 3. Compact Track Strip (ONLY in LipSync mode when player is active, 38.dp)
+        if (state.mode == CameraMode.LIPSYNC && state.musicTrack.hasActivePlayer) {
+            val track = state.musicTrack
+            Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(if (state.showFilterStrip) CamColors.PanelActive else CamColors.PanelFill)
-                    .border(
-                        1.dp,
-                        if (state.showFilterStrip) CamColors.CameraGold else CamColors.PanelBorder,
-                        RoundedCornerShape(6.dp)
-                    )
-                    .clickable(onClick = viewModel::toggleFilterStrip)
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                    .fillMaxWidth()
+                    .height(38.dp)
+                    .padding(horizontal = CamMetrics.ScreenPadding)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CamColors.PanelFill)
+                    .border(CamMetrics.Hairline, CamColors.PanelBorder, RoundedCornerShape(12.dp))
+                    .padding(start = 12.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                Icon(
+                    imageVector = Icons.Rounded.MusicNote,
+                    contentDescription = null,
+                    tint = if (track.isPlaying) CamColors.CameraGold else CamColors.TextSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
                 Text(
-                    text = "Эффекты",
-                    color = if (state.showFilterStrip) CamColors.CameraGold else CamColors.TextSecondary,
-                    fontSize = 10.sp,
+                    text = track.title.ifBlank { track.appLabel },
+                    color = CamColors.TextPrimary,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
-                    softWrap = false
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                MiniTrackIcon(
+                    icon = Icons.Rounded.SkipPrevious,
+                    tint = CamColors.TextPrimary,
+                    onClick = viewModel::seekMusicToStart
+                )
+                MiniTrackIcon(
+                    icon = if (track.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    tint = if (track.isPlaying) CamColors.CameraGold else CamColors.TextPrimary,
+                    onClick = viewModel::toggleMusicPlayPause
+                )
+                MiniTrackIcon(
+                    icon = Icons.Rounded.Tune,
+                    tint = CamColors.TextPrimary,
+                    onClick = viewModel::toggleAudioPanel
                 )
             }
         }
 
-        // SLOT 4 — Bottom Panel (strictly BELOW camera window, padding 16.dp, vertical spacing 8.dp)
+        // 4. Minimalist Bottom Control Cluster (16.dp horizontal padding)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = CamMetrics.ScreenPadding)
+                .padding(bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            FilterStrip(
-                visible = state.showFilterStrip && !state.isRecording,
-                activeFilter = state.activeFilter,
-                intensity = state.filterIntensity,
-                isDirectMode = state.pipeline == RenderPipeline.DIRECT,
-                onSelectFilter = viewModel::setFilter,
-                onIntensityChange = viewModel::setFilterIntensity
-            )
+            // Zoom Row (32.dp): 4 borderless minimal values, active = #FFD60A
+            val zoomPresets = remember(state.maxZoomRatio) {
+                listOf(1.0f, 1.2f, 1.5f, 2.0f).filter { it <= state.maxZoomRatio + 0.05f }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(32.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                zoomPresets.forEach { preset ->
+                    val selected = abs(state.zoomRatio - preset) < 0.14f
+                    val label = when (preset) {
+                        1.0f -> "1×"
+                        2.0f -> "2×"
+                        else -> "${"%.1f".format(preset)}"
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(32.dp)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { viewModel.setZoom(preset) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) CamColors.CameraGold else CamColors.TextSecondary,
+                            fontSize = 12.5.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            softWrap = false,
+                            style = CamTnum
+                        )
+                    }
+                }
+            }
 
-            ZoomRow(
-                zoomRatio = state.zoomRatio,
-                maxZoom = state.maxZoomRatio,
-                onSelectZoom = viewModel::setZoom
-            )
-
-            ShutterRow(
+            // Shutter Row (84.dp): 46.dp thumb | 74.dp shutter | 46.dp flip
+            MinimalShutterRow(
                 state = state,
                 thumbnail = latestThumb,
                 onThumbnailClick = { viewModel.openPreview(state.latestMedia) },
@@ -666,14 +643,88 @@ fun CameraScreen(
                 onFlipClick = viewModel::switchCamera
             )
 
-            ModeRow(
-                activeMode = state.mode,
-                onSelectMode = viewModel::setMode
-            )
+            // Mode Row (48.dp): 4 equal icon + 1 micro-word items, active = #FFD60A + 4.dp dot
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MinimalModeTab(
+                    icon = Icons.Rounded.Videocam,
+                    label = "Видео",
+                    selected = state.mode == CameraMode.VIDEO,
+                    onClick = { viewModel.setMode(CameraMode.VIDEO) },
+                    modifier = Modifier.weight(1f)
+                )
+                MinimalModeTab(
+                    icon = Icons.Rounded.MusicNote,
+                    label = "Липсинг",
+                    selected = state.mode == CameraMode.LIPSYNC,
+                    onClick = { viewModel.setMode(CameraMode.LIPSYNC) },
+                    modifier = Modifier.weight(1f)
+                )
+                MinimalModeTab(
+                    icon = Icons.Rounded.SlowMotionVideo,
+                    label = "120",
+                    selected = state.mode == CameraMode.SLOWMO_120,
+                    onClick = { viewModel.setMode(CameraMode.SLOWMO_120) },
+                    modifier = Modifier.weight(1f)
+                )
+                MinimalModeTab(
+                    icon = Icons.Rounded.PhotoCamera,
+                    label = "Фото",
+                    selected = state.mode == CameraMode.PHOTO,
+                    onClick = { viewModel.setMode(CameraMode.PHOTO) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     }
 
-    // Modal sheets (strictly separate Dialogs so NO panel clutters the face permanently)
+    // 4×2 Icon Quick-Menu Sheet
+    if (state.showQuickSettings) {
+        val cfg = state.halConfig
+        Dialog(
+            onDismissRequest = viewModel::closeAllPanels,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x99000000))
+                    .clickable(onClick = viewModel::closeAllPanels),
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = CamMetrics.ScreenPadding, vertical = 20.dp)
+                        .clip(CamShapes.Hero)
+                        .background(CamColors.PanelElevated)
+                        .border(CamMetrics.Hairline, CamColors.PanelBorder, CamShapes.Hero)
+                        .clickable(enabled = false) {}
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        QuickIconCell(Icons.Rounded.AutoFixOff, "3DNR", cfg.nr3dOff, viewModel::toggleQuick3dnr, Modifier.weight(1f))
+                        QuickIconCell(Icons.Rounded.RemoveRedEye, "Глаза", cfg.eyeDetection, viewModel::toggleQuickEyeFocus, Modifier.weight(1f))
+                        QuickIconCell(Icons.Rounded.Flip, "Зеркало", state.mirrorFront, viewModel::toggleMirrorFront, Modifier.weight(1f))
+                        QuickIconCell(Icons.Rounded.Timer, if (state.timerOption.seconds > 0) "${state.timerOption.seconds}с" else "Таймер", state.timerOption.seconds > 0, viewModel::cycleTimerOption, Modifier.weight(1f))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        QuickIconCell(Icons.Rounded.Grid3x3, "Сетка", state.showGrid, viewModel::toggleGrid, Modifier.weight(1f))
+                        QuickIconCell(Icons.Rounded.AspectRatio, if (state.previewCropMode == PreviewCropMode.FIT_9_16) "Fit" else "Crop", state.previewCropMode == PreviewCropMode.CROP, viewModel::togglePreviewCropMode, Modifier.weight(1f))
+                        QuickIconCell(Icons.Rounded.StopCircle, if (state.autoStopOption.seconds > 0) "${state.autoStopOption.seconds}с" else "Стоп", state.autoStopOption.seconds > 0, viewModel::cycleAutoStopOption, Modifier.weight(1f))
+                        QuickIconCell(Icons.Rounded.DataObject, "HUD", cfg.showIspTelemetry, viewModel::toggleIspTelemetry, Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+
+    // Quality Sheet (1080/720, 60/30, GL/Direct)
     if (state.showQualityMenu) {
         Dialog(
             onDismissRequest = viewModel::closeAllPanels,
@@ -709,6 +760,7 @@ fun CameraScreen(
         }
     }
 
+    // Audio / YouTube Music / BT Sync Sheet
     if (state.showAudioPanel) {
         Dialog(
             onDismissRequest = viewModel::closeAllPanels,
@@ -765,10 +817,266 @@ fun CameraScreen(
     }
 }
 
+@Composable
+private fun MinimalShutterRow(
+    state: CameraUiState,
+    thumbnail: Bitmap?,
+    onThumbnailClick: () -> Unit,
+    onShutterClick: () -> Unit,
+    onFlipClick: () -> Unit
+) {
+    val flipRotation by animateFloatAsState(
+        targetValue = if (state.isFrontCamera) 0f else 180f,
+        animationSpec = ExpressiveSprings.bouncy(),
+        label = "flip3d"
+    )
+    val autoStopMs = state.autoStopOption.seconds * 1000L
+    val progress = if (state.isRecording && autoStopMs > 0L) {
+        (state.recordingElapsedMs.toFloat() / autoStopMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(84.dp)
+    ) {
+        // Left: 46.dp rounded thumbnail or PhotoLibrary icon
+        SolidPanel(
+            shape = RoundedCornerShape(12.dp),
+            backgroundColor = CamColors.PanelFill,
+            borderColor = CamColors.PanelBorder,
+            modifier = Modifier
+                .size(46.dp)
+                .align(Alignment.CenterStart)
+                .clickable(onClick = onThumbnailClick)
+        ) {
+            if (thumbnail != null) {
+                Image(
+                    bitmap = thumbnail.asImageBitmap(),
+                    contentDescription = "Галерея",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.PhotoLibrary,
+                    contentDescription = "Галерея",
+                    tint = CamColors.TextSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        // Center: 74.dp shutter (2.5.dp white ring + 5.dp gap + #FF3B30 circle morphing to 24.dp square)
+        val isPhoto = state.mode == CameraMode.PHOTO
+        val innerSize by animateDpAsState(
+            targetValue = if (state.isRecording) 24.dp else 59.dp,
+            animationSpec = ExpressiveSprings.bouncy(),
+            label = "shutterSize"
+        )
+        val innerCorner by animateDpAsState(
+            targetValue = if (state.isRecording) 6.dp else 30.dp,
+            animationSpec = ExpressiveSprings.bouncy(),
+            label = "shutterCorner"
+        )
+        val innerColor = if (isPhoto) CamColors.TextPrimary else CamColors.RecordRed
+
+        Box(
+            modifier = Modifier
+                .size(74.dp)
+                .align(Alignment.Center)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onShutterClick
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val strokeW = 2.5.dp.toPx()
+                drawArc(
+                    color = CamColors.TextPrimary,
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    style = Stroke(width = strokeW)
+                )
+                if (progress > 0f) {
+                    drawArc(
+                        color = CamColors.CameraGold,
+                        startAngle = -90f,
+                        sweepAngle = 360f * progress,
+                        useCenter = false,
+                        style = Stroke(width = strokeW + 1.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(innerSize)
+                    .clip(RoundedCornerShape(innerCorner))
+                    .background(innerColor)
+            )
+        }
+
+        // Right: 46.dp circular FlipCameraAndroid
+        SolidPanel(
+            shape = CircleShape,
+            backgroundColor = CamColors.PanelFill,
+            borderColor = CamColors.PanelBorder,
+            modifier = Modifier
+                .size(46.dp)
+                .align(Alignment.CenterEnd)
+                .clickable(onClick = onFlipClick)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.FlipCameraAndroid,
+                contentDescription = "Камера",
+                tint = CamColors.TextPrimary,
+                modifier = Modifier
+                    .size(21.dp)
+                    .graphicsLayer {
+                        rotationY = flipRotation
+                        cameraDistance = 12f * density
+                    }
+            )
+        }
+    }
+}
+
+@Composable
+private fun MinimalModeTab(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tint = if (selected) CamColors.CameraGold else CamColors.TextSecondary
+    Column(
+        modifier = modifier
+            .height(48.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = label,
+            color = tint,
+            fontSize = 10.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            softWrap = false,
+            style = CamTnum
+        )
+        Box(
+            modifier = Modifier
+                .padding(top = 2.dp)
+                .size(4.dp)
+                .clip(CircleShape)
+                .background(if (selected) CamColors.CameraGold else Color.Transparent)
+        )
+    }
+}
+
+@Composable
+private fun TopIconCircle(
+    icon: ImageVector,
+    contentDesc: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDesc,
+            tint = tint,
+            modifier = Modifier.size(21.dp)
+        )
+    }
+}
+
+@Composable
+private fun MiniTrackIcon(
+    icon: ImageVector,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(30.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
+private fun QuickIconCell(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tint = if (active) CamColors.CameraGold else CamColors.TextPrimary
+    SolidPanel(
+        shape = CamShapes.Button,
+        backgroundColor = if (active) CamColors.PanelActive else CamColors.PanelFill,
+        borderColor = CamColors.PanelBorder,
+        modifier = modifier
+            .height(60.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = label,
+                color = tint,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                style = CamTnum
+            )
+        }
+    }
+}
+
 /**
- * Computes exact TextureView transformation Matrix to prevent face stretching or clipping.
- * - GL mode: GlCameraRenderer already outputs upright portrait with exact aspect ratio; keep identity.
- * - DIRECT mode: Buffer is strictly landscape (1920x1080 or 1280x720), Device 1 orient=270°, Device 0 orient=90°.
+ * Exact TextureView transformation Matrix preventing face stretching or clipping.
+ * GL mode outputs upright portrait; DIRECT mode transforms landscape 1920x1080 / 1280x720.
  */
 private fun computeTextureMatrix(
     viewW: Float,
@@ -787,93 +1095,17 @@ private fun computeTextureMatrix(
 
     val cx = viewW / 2f
     val cy = viewH / 2f
-
-    // Portrait effective dimensions after 90°/270° rotation
     val rotW = bufferH
     val rotH = bufferW
-
     val scaleX = viewW / rotW
     val scaleY = viewH / rotH
     val uniformScale = if (isFitMode) minOf(scaleX, scaleY) else maxOf(scaleX, scaleY)
 
-    // 1. Undo TextureView's default stretch from landscape buffer into portrait view
     matrix.postScale(bufferW / viewW, bufferH / viewH, cx, cy)
-    // 2. Rotate upright (front Device 1 = 270°, back Device 0 = 90°)
-    val deg = if (isFront) 270f else 90f
-    matrix.postRotate(deg, cx, cy)
-    // 3. Apply uniform aspect-preserving Fit or Crop scale
+    matrix.postRotate(if (isFront) 270f else 90f, cx, cy)
     matrix.postScale(uniformScale, uniformScale, cx, cy)
-    // 4. Mirror horizontally if front camera mirror is toggled
     if (isFront && mirrorFront) {
         matrix.postScale(-1f, 1f, cx, cy)
     }
     return matrix
-}
-
-@Composable
-private fun TopSlotButton(
-    text: String,
-    active: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    icon: ImageVector? = null,
-    textColor: Color = if (active) CamColors.CameraGold else CamColors.TextPrimary
-) {
-    SolidPanel(
-        shape = CamShapes.Button,
-        backgroundColor = if (active) CamColors.PanelActive else CamColors.PanelFill,
-        borderColor = if (active) CamColors.CameraGold else CamColors.PanelBorder,
-        modifier = modifier
-            .height(40.dp)
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 4.dp)
-        ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = text,
-                    tint = textColor,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-            Text(
-                text = text,
-                color = textColor,
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Clip,
-                style = CamTnum
-            )
-        }
-    }
-}
-
-@Composable
-private fun StripSquareBtn(
-    icon: ImageVector,
-    contentDesc: String,
-    active: Boolean,
-    onClick: () -> Unit
-) {
-    SolidPanel(
-        shape = RoundedCornerShape(9.dp),
-        backgroundColor = if (active) CamColors.PanelActive else CamColors.AmoledBlack,
-        borderColor = if (active) CamColors.CameraGold else CamColors.PanelBorder,
-        modifier = Modifier
-            .size(34.dp)
-            .clickable(onClick = onClick)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDesc,
-            tint = if (active) CamColors.CameraGold else CamColors.TextPrimary,
-            modifier = Modifier.size(15.dp)
-        )
-    }
 }

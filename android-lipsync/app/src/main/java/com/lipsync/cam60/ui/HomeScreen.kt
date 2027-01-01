@@ -15,9 +15,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,12 +25,23 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Camera
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.SlowMotionVideo
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,14 +63,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.lipsync.cam60.camera.MediaAnalyzer
 import com.lipsync.cam60.model.AudioMode
 import com.lipsync.cam60.model.CameraUiState
 import com.lipsync.cam60.model.MediaItem
-import com.lipsync.cam60.ui.components.CamIcons
+import com.lipsync.cam60.ui.components.AudioMusicPanel
 import com.lipsync.cam60.ui.components.SolidPanel
 import com.lipsync.cam60.ui.components.VideoPreviewDialog
 import com.lipsync.cam60.ui.theme.CamColors
+import com.lipsync.cam60.ui.theme.CamMetrics
 import com.lipsync.cam60.ui.theme.CamShapes
 import com.lipsync.cam60.vm.CameraViewModel
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +81,10 @@ import kotlinx.coroutines.withContext
 
 private val HomeTnum = TextStyle(fontFeatureSettings = "tnum")
 
+/**
+ * Minimalist Leica LUX / Halide inspired Home hub.
+ * High whitespace, clear Material Rounded icons, zero cluttered text walls.
+ */
 @Composable
 fun HomeScreen(
     state: CameraUiState,
@@ -74,6 +92,7 @@ fun HomeScreen(
     onRequestAudioPermission: () -> Unit
 ) {
     val context = LocalContext.current
+    var showAudioSheet by remember { mutableStateOf(false) }
 
     val projectionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -99,6 +118,8 @@ fun HomeScreen(
         }
     }
 
+    val track = state.musicTrack
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -106,97 +127,103 @@ fun HomeScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = CamMetrics.ScreenPadding, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Compact Header (48.dp)
+        // 1. Minimal Header (52.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp),
+                .height(52.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = "LipSync 60",
-                color = CamColors.TextPrimary,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false
+            Icon(
+                imageVector = Icons.Rounded.Camera,
+                contentDescription = null,
+                tint = CamColors.TextPrimary,
+                modifier = Modifier.size(22.dp)
             )
-
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(CamColors.PanelFill)
-                    .border(1.dp, CamColors.PanelBorder, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = "CLA6 • 60 fps",
-                    color = CamColors.FpsGreen,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false,
-                    style = HomeTnum
-                )
-            }
+            Text(
+                text = "Cam 60",
+                color = CamColors.TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                style = HomeTnum
+            )
 
             Spacer(Modifier.weight(1f))
 
-            SolidPanel(
-                shape = CamShapes.Button,
-                backgroundColor = CamColors.PanelFill,
-                borderColor = CamColors.PanelBorder,
-                modifier = Modifier
-                    .size(40.dp)
-                    .clickable(onClick = viewModel::openHalSettings)
-            ) {
-                Icon(
-                    imageVector = CamIcons.Settings,
-                    contentDescription = "Настройки HAL",
-                    tint = CamColors.TextPrimary,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
+            HeaderCircleIconButton(
+                icon = Icons.Rounded.MusicNote,
+                contentDesc = "Звук",
+                tint = if (track.isPlaying || state.audioMode == AudioMode.INTERNAL) CamColors.CameraGold else CamColors.TextPrimary,
+                onClick = {
+                    viewModel.refreshMusicSessions()
+                    showAudioSheet = true
+                }
+            )
+            HeaderCircleIconButton(
+                icon = Icons.Rounded.Tune,
+                contentDesc = "Настройки",
+                tint = CamColors.TextPrimary,
+                onClick = viewModel::openHalSettings
+            )
         }
 
-        // 2. Main Hero Card: Открыть Липсинг
-        val cfg = state.halConfig
-        val presetSubtitle = buildString {
-            append(if (state.isFrontCamera) "Фронт" else "Тыл")
-            append(" 1080p • 60 fps")
-            append(if (cfg.nr3dOff) " • 3DNR Выкл" else " • 3DNR Вкл")
-            append(if (cfg.eyeDetection) " • AF глаза" else "")
-        }
-
+        // 2. Single Clean Hero Card (112.dp, radius 20.dp)
         SolidPanel(
-            shape = CamShapes.Card,
+            shape = CamShapes.Hero,
             backgroundColor = CamColors.PanelFill,
             borderColor = CamColors.PanelBorder,
             modifier = Modifier
                 .fillMaxWidth()
+                .height(112.dp)
                 .clickable(onClick = viewModel::openLipSync)
         ) {
-            Column(
+            Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(CamColors.AmoledBlack)
+                        .border(CamMetrics.Hairline, CamColors.PanelBorder, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Videocam,
+                        contentDescription = null,
+                        tint = CamColors.TextPrimary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
                     Text(
-                        text = "Открыть Липсинг",
+                        text = "Липсинг",
                         color = CamColors.TextPrimary,
-                        fontSize = 18.sp,
+                        fontSize = 21.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         softWrap = false
                     )
                     Text(
-                        text = presetSubtitle,
+                        text = if (track.hasActivePlayer && track.title.isNotBlank()) {
+                            track.title
+                        } else {
+                            "1080p · 60"
+                        },
                         color = CamColors.TextSecondary,
                         fontSize = 12.5.sp,
                         maxLines = 1,
@@ -206,370 +233,234 @@ fun HomeScreen(
                     )
                 }
 
-                SolidPanel(
-                    shape = CamShapes.Button,
-                    backgroundColor = CamColors.PanelActive,
-                    borderColor = CamColors.CameraGold,
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                        .clickable(onClick = viewModel::openLipSync)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = CamIcons.Videocam,
-                            contentDescription = null,
-                            tint = CamColors.CameraGold,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Начать съёмку",
-                            color = CamColors.TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
-        }
-
-        // 3. Music Track Card (YouTube Music / ReVanced / RVX)
-        val track = state.musicTrack
-        SolidPanel(
-            shape = CamShapes.Card,
-            backgroundColor = CamColors.PanelFill,
-            borderColor = CamColors.PanelBorder,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(CamColors.TextPrimary),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = CamIcons.MusicNote,
-                        contentDescription = null,
-                        tint = if (track.isPlaying) CamColors.CameraGold else CamColors.TextSecondary,
-                        modifier = Modifier.size(16.dp)
+                        imageVector = Icons.Rounded.ArrowForward,
+                        contentDescription = "Открыть",
+                        tint = Color.Black,
+                        modifier = Modifier.size(22.dp)
                     )
-                    Text(
-                        text = "Музыка и синхронизация",
-                        color = CamColors.TextPrimary,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    if (track.hasActivePlayer) {
-                        Text(
-                            text = track.appLabel,
-                            color = CamColors.CameraGold,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-
-                if (!track.hasNotificationAccess) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        SolidPanel(
-                            shape = CamShapes.Button,
-                            backgroundColor = CamColors.PanelActive,
-                            borderColor = CamColors.PanelBorder,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(40.dp)
-                                .clickable(onClick = openNotifSettings)
-                        ) {
-                            Text(
-                                text = "Доступ к плееру",
-                                color = CamColors.CameraGold,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                        Text(
-                            text = "Если Android запретил доступ: Настройки → Приложения → ⋮ → Разрешить ограниченные настройки",
-                            color = CamColors.TextSecondary,
-                            fontSize = 11.sp,
-                            lineHeight = 15.sp
-                        )
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(CamShapes.Button)
-                            .background(CamColors.AmoledBlack)
-                            .border(1.dp, CamColors.PanelBorder, CamShapes.Button)
-                            .clickable(onClick = viewModel::refreshMusicSessions)
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (track.hasActivePlayer) track.title else "Нет активного трека",
-                                color = CamColors.TextPrimary,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = if (track.hasActivePlayer) {
-                                    val pos = MediaAnalyzer.formatDuration(track.positionMs)
-                                    val dur = if (track.durationMs > 0L) MediaAnalyzer.formatDuration(track.durationMs) else "--:--"
-                                    "${track.artist.ifBlank { track.appLabel }} • $pos / $dur"
-                                } else {
-                                    "Включите YTM / ReVanced / RVX и нажмите сюда"
-                                },
-                                color = CamColors.TextSecondary,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                style = HomeTnum
-                            )
-                        }
-                        if (track.hasActivePlayer) {
-                            SolidPanel(
-                                shape = RoundedCornerShape(10.dp),
-                                backgroundColor = CamColors.PanelActive,
-                                borderColor = CamColors.PanelBorder,
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clickable(onClick = viewModel::toggleMusicPlayPause)
-                            ) {
-                                Icon(
-                                    imageVector = if (track.isPlaying) CamIcons.Pause else CamIcons.Play,
-                                    contentDescription = if (track.isPlaying) "Пауза" else "Играть",
-                                    tint = CamColors.TextPrimary,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 3 equal audio source buttons
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(AudioMode.INTERNAL, AudioMode.MIC, AudioMode.MUTE).forEach { mode ->
-                        val selected = state.audioMode == mode
-                        HomeSegmentButton(
-                            text = mode.shortLabel,
-                            selected = selected,
-                            onClick = {
-                                if (!state.hasAudioPermission && mode != AudioMode.MUTE) {
-                                    onRequestAudioPermission()
-                                } else {
-                                    viewModel.selectAudioMode(mode, requestInternalAudio)
-                                }
-                            },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-
-                // 4 equal BT sync offset buttons
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Сдвиг Bluetooth",
-                        color = CamColors.TextSecondary,
-                        fontSize = 11.5.sp,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Text(
-                        text = "${if (state.syncOffsetMs > 0) "+" else ""}${state.syncOffsetMs} мс",
-                        color = CamColors.TextPrimary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
-                        style = HomeTnum
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(0, -120, -180, -220).forEach { ms ->
-                        HomeSegmentButton(
-                            text = if (ms == 0) "0 мс" else "$ms",
-                            selected = state.syncOffsetMs == ms,
-                            onClick = { viewModel.setSyncOffsetMs(ms) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
                 }
             }
         }
 
-        // 4. Symmetrical 2x2 Mode Grid
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // 3. Clean 2x2 Mode Grid (height 96.dp, radius 16.dp)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                ModeGridCard(
-                    icon = CamIcons.Videocam,
-                    title = "Видео 60",
-                    subtitle = "1080p • 60 fps",
+                MinimalModeCard(
+                    icon = Icons.Rounded.Videocam,
+                    title = "Видео",
+                    value = "1080 · 60",
                     onClick = viewModel::openVideo60,
                     modifier = Modifier.weight(1f)
                 )
-                ModeGridCard(
-                    icon = CamIcons.Speed,
-                    title = "Слоумо 120",
-                    subtitle = "720p • smvrMode",
+                MinimalModeCard(
+                    icon = Icons.Rounded.SlowMotionVideo,
+                    title = "Слоумо",
+                    value = "720 · 120",
                     onClick = viewModel::openSlowMo120,
                     modifier = Modifier.weight(1f)
                 )
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                ModeGridCard(
-                    icon = CamIcons.CameraPhoto,
-                    title = "Фото 50 Мп",
-                    subtitle = "Remosaic • D0/D1",
+                MinimalModeCard(
+                    icon = Icons.Rounded.PhotoCamera,
+                    title = "Фото",
+                    value = "50 MP",
                     onClick = viewModel::openPhoto50Mp,
                     modifier = Modifier.weight(1f)
                 )
-                ModeGridCard(
-                    icon = CamIcons.Sliders,
-                    title = "Настройки HAL",
-                    subtitle = "Ключи CLA6",
+                MinimalModeCard(
+                    icon = Icons.Rounded.Tune,
+                    title = "Про",
+                    value = "HAL",
                     onClick = viewModel::openHalSettings,
                     modifier = Modifier.weight(1f)
                 )
             }
         }
 
-        // 5. Quick Toggles for LipSync (2x3 uniform grid)
-        Text(
-            text = "Быстрые переключатели для липсинга",
-            color = CamColors.TextSecondary,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(top = 2.dp),
-            maxLines = 1,
-            softWrap = false
-        )
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+        // 4. Compact YouTube Music Strip (or quiet 1-line connect button)
+        if (track.hasActivePlayer) {
+            SolidPanel(
+                shape = CamShapes.Card,
+                backgroundColor = CamColors.PanelFill,
+                borderColor = CamColors.PanelBorder,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
             ) {
-                QuickToggleTile(
-                    icon = CamIcons.Sharpness,
-                    title = "Без мыла",
-                    value = if (cfg.nr3dOff) "3DNR Off" else "3DNR On",
-                    active = cfg.nr3dOff,
-                    onClick = viewModel::toggleQuick3dnr,
-                    modifier = Modifier.weight(1f)
-                )
-                QuickToggleTile(
-                    icon = CamIcons.Eye,
-                    title = "Фокус по глазам",
-                    value = if (cfg.eyeDetection) "Вкл" else "Выкл",
-                    active = cfg.eyeDetection,
-                    onClick = viewModel::toggleQuickEyeFocus,
-                    modifier = Modifier.weight(1f)
-                )
-                QuickToggleTile(
-                    icon = CamIcons.RingLight,
-                    title = "Свет фронталки",
-                    value = "Ур. ${cfg.lightPresetLabel()}",
-                    active = cfg.flashLuminanceValue > 0 || cfg.torchDutyPercent > 0,
-                    onClick = viewModel::cycleQuickFrontLight,
-                    modifier = Modifier.weight(1f)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = 14.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MusicNote,
+                        contentDescription = null,
+                        tint = if (track.isPlaying) CamColors.CameraGold else CamColors.TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = track.title.ifBlank { track.appLabel },
+                        color = CamColors.TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StripIconBtn(
+                        icon = Icons.Rounded.SkipPrevious,
+                        contentDesc = "Старт",
+                        tint = CamColors.TextPrimary,
+                        onClick = viewModel::seekMusicToStart
+                    )
+                    StripIconBtn(
+                        icon = if (track.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDesc = if (track.isPlaying) "Пауза" else "Играть",
+                        tint = if (track.isPlaying) CamColors.CameraGold else CamColors.TextPrimary,
+                        onClick = viewModel::toggleMusicPlayPause
+                    )
+                    StripIconBtn(
+                        icon = Icons.Rounded.GraphicEq,
+                        contentDesc = "Звук",
+                        tint = if (state.audioMode == AudioMode.INTERNAL) CamColors.CameraGold else CamColors.TextPrimary,
+                        onClick = {
+                            viewModel.refreshMusicSessions()
+                            showAudioSheet = true
+                        }
+                    )
+                }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+        } else {
+            SolidPanel(
+                shape = CamShapes.Card,
+                backgroundColor = CamColors.PanelFill,
+                borderColor = CamColors.PanelBorder,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clickable {
+                        if (!track.hasNotificationAccess) openNotifSettings() else showAudioSheet = true
+                    }
             ) {
-                QuickToggleTile(
-                    icon = CamIcons.Flip,
-                    title = "Зеркало",
-                    value = if (state.mirrorFront) "Вкл" else "Выкл",
-                    active = state.mirrorFront,
-                    onClick = viewModel::toggleMirrorFront,
-                    modifier = Modifier.weight(1f)
-                )
-                QuickToggleTile(
-                    icon = CamIcons.MusicNote,
-                    title = "Авто-старт YTM",
-                    value = if (track.autoStartTrack) "Вкл" else "Выкл",
-                    active = track.autoStartTrack,
-                    onClick = viewModel::toggleAutoStartTrack,
-                    modifier = Modifier.weight(1f)
-                )
-                QuickToggleTile(
-                    icon = CamIcons.HalDiag,
-                    title = "Телеметрия ISP",
-                    value = if (cfg.showIspTelemetry) "Вкл" else "Выкл",
-                    active = cfg.showIspTelemetry,
-                    onClick = viewModel::toggleIspTelemetry,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        // 6. Recent Takes (DCIM/LipSyncCam/)
-        if (state.recentMedia.isNotEmpty()) {
-            Text(
-                text = "Недавние дубли",
-                color = CamColors.TextSecondary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.padding(top = 4.dp),
-                maxLines = 1,
-                softWrap = false
-            )
-            LazyRow(
-                contentPadding = PaddingValues(end = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                items(state.recentMedia, key = { it.uri.toString() }) { item ->
-                    RecentMediaCard(
-                        item = item,
-                        onClick = { viewModel.openPreview(item) }
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.LibraryMusic,
+                        contentDescription = null,
+                        tint = CamColors.TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Подключить плеер",
+                        color = CamColors.TextSecondary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = CamColors.TextSecondary,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        // 5. Recent Takes (3 clean 9:16 thumbnails in a row, tiny badge bottom-left only)
+        val recentTop3 = state.recentMedia.take(3)
+        if (recentTop3.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                for (i in 0 until 3) {
+                    val item = recentTop3.getOrNull(i)
+                    if (item != null) {
+                        MinimalRecentThumb(
+                            item = item,
+                            onClick = { viewModel.openPreview(item) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+    }
+
+    // Compact modal Audio / YouTube Music / BT offset sheet
+    if (showAudioSheet) {
+        Dialog(
+            onDismissRequest = { showAudioSheet = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x99000000))
+                    .clickable { showAudioSheet = false },
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 24.dp)
+                        .clickable(enabled = false) {}
+                ) {
+                    AudioMusicPanel(
+                        visible = true,
+                        state = state,
+                        onSelectAudioMode = { mode ->
+                            if (!state.hasAudioPermission && mode != AudioMode.MUTE) {
+                                onRequestAudioPermission()
+                            } else {
+                                viewModel.selectAudioMode(mode, requestInternalAudio)
+                            }
+                        },
+                        onOpenNotificationAccess = openNotifSettings,
+                        onRefreshSessions = viewModel::refreshMusicSessions,
+                        onToggleAutoStart = viewModel::toggleAutoStartTrack,
+                        onStartOffsetChange = viewModel::setMusicStartOffsetMs,
+                        onRememberCurrent = viewModel::rememberCurrentTrackMoment,
+                        onResetStart = viewModel::resetMusicStartOffset,
+                        onSelectSyncPreset = viewModel::setSyncOffsetMs,
+                        onAdjustSync = viewModel::adjustSyncOffsetMs,
+                        onDismissSilenceWarning = viewModel::dismissSilenceWarning
+                    )
+                }
+            }
+        }
     }
 
     val previewItem = state.selectedPreviewMedia
@@ -583,37 +474,34 @@ fun HomeScreen(
 }
 
 @Composable
-private fun HomeSegmentButton(
-    text: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+private fun HeaderCircleIconButton(
+    icon: ImageVector,
+    contentDesc: String,
+    tint: Color,
+    onClick: () -> Unit
 ) {
     SolidPanel(
-        shape = CamShapes.Button,
-        backgroundColor = if (selected) CamColors.PanelActive else CamColors.AmoledBlack,
-        borderColor = if (selected) CamColors.CameraGold else CamColors.PanelBorder,
-        modifier = modifier
-            .height(36.dp)
+        shape = CircleShape,
+        backgroundColor = CamColors.PanelFill,
+        borderColor = CamColors.PanelBorder,
+        modifier = Modifier
+            .size(40.dp)
             .clickable(onClick = onClick)
     ) {
-        Text(
-            text = text,
-            color = if (selected) CamColors.CameraGold else CamColors.TextPrimary,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            softWrap = false,
-            style = HomeTnum
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDesc,
+            tint = tint,
+            modifier = Modifier.size(19.dp)
         )
     }
 }
 
 @Composable
-private fun ModeGridCard(
+private fun MinimalModeCard(
     icon: ImageVector,
     title: String,
-    subtitle: String,
+    value: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -622,99 +510,31 @@ private fun ModeGridCard(
         backgroundColor = CamColors.PanelFill,
         borderColor = CamColors.PanelBorder,
         modifier = modifier
-            .height(86.dp)
+            .height(96.dp)
             .clickable(onClick = onClick)
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = CamColors.TextPrimary,
-                    modifier = Modifier.size(18.dp)
-                )
-                Icon(
-                    imageVector = CamIcons.ChevronRight,
-                    contentDescription = null,
-                    tint = CamColors.TextSecondary,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = title,
-                    color = CamColors.TextPrimary,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    softWrap = false
-                )
-                Text(
-                    text = subtitle,
-                    color = CamColors.TextSecondary,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    softWrap = false,
-                    style = HomeTnum
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun QuickToggleTile(
-    icon: ImageVector,
-    title: String,
-    value: String,
-    active: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    SolidPanel(
-        shape = CamShapes.Button,
-        backgroundColor = if (active) CamColors.PanelActive else CamColors.PanelFill,
-        borderColor = if (active) CamColors.CameraGold else CamColors.PanelBorder,
-        modifier = modifier
-            .height(74.dp)
-            .clickable(onClick = onClick)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 6.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-            horizontalAlignment = Alignment.CenterHorizontally
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = title,
-                tint = if (active) CamColors.CameraGold else CamColors.TextSecondary,
-                modifier = Modifier.size(16.dp)
+                tint = CamColors.TextPrimary,
+                modifier = Modifier.size(26.dp)
             )
             Text(
                 text = title,
                 color = CamColors.TextPrimary,
-                fontSize = 10.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false
             )
             Text(
                 text = value,
-                color = if (active) CamColors.CameraGold else CamColors.TextSecondary,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
+                color = CamColors.TextSecondary,
+                fontSize = 11.sp,
                 maxLines = 1,
                 softWrap = false,
                 style = HomeTnum
@@ -724,9 +544,35 @@ private fun QuickToggleTile(
 }
 
 @Composable
-private fun RecentMediaCard(
-    item: MediaItem,
+private fun StripIconBtn(
+    icon: ImageVector,
+    contentDesc: String,
+    tint: Color,
     onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(CamColors.AmoledBlack)
+            .border(CamMetrics.Hairline, CamColors.PanelBorder, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDesc,
+            tint = tint,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
+private fun MinimalRecentThumb(
+    item: MediaItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var thumb by remember(item.uri) { mutableStateOf<Bitmap?>(null) }
@@ -737,41 +583,40 @@ private fun RecentMediaCard(
     }
 
     Box(
-        modifier = Modifier
-            .width(76.dp)
-            .height(134.dp)
+        modifier = modifier
+            .aspectRatio(9f / 16f)
             .clip(RoundedCornerShape(12.dp))
             .background(CamColors.PanelFill)
-            .border(1.dp, CamColors.PanelBorder, RoundedCornerShape(12.dp))
+            .border(CamMetrics.Hairline, CamColors.PanelBorder, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
     ) {
         val bmp = thumb
         if (bmp != null) {
             Image(
                 bitmap = bmp.asImageBitmap(),
-                contentDescription = item.displayName,
+                contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
         }
+        val badgeText = when {
+            !item.isVideo -> "RAW"
+            item.measuredFps >= 50f -> "${item.measuredFps.toInt()}"
+            item.durationMs > 0L -> MediaAnalyzer.formatDuration(item.durationMs)
+            else -> "60"
+        }
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.BottomCenter)
-                .background(Color(0xC80A0A0C))
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-            contentAlignment = Alignment.Center
+                .align(Alignment.BottomStart)
+                .padding(6.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color(0xB8000000))
+                .padding(horizontal = 6.dp, vertical = 2.dp)
         ) {
-            val caption = if (item.isVideo) {
-                val fpsLabel = if (item.measuredFps > 1f) "${item.measuredFps.toInt()}f" else "60f"
-                "$fpsLabel • ${MediaAnalyzer.formatDuration(item.durationMs)}"
-            } else {
-                "ФОТО"
-            }
             Text(
-                text = caption,
+                text = badgeText,
                 color = CamColors.TextPrimary,
-                fontSize = 9.5.sp,
+                fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false,

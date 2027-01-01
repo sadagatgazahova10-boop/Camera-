@@ -11,13 +11,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import com.lipsync.cam60.ui.theme.CamColors
+import com.lipsync.cam60.ui.theme.CamMetrics
 import com.lipsync.cam60.ui.theme.CamShapes
 
 /**
- * Solid matte dark container (zero blur, zero glass, zero translucency).
- * Kept in this file path so existing repo file layout stays clean.
+ * Matte dark surface with crisp 0.75.dp hairline border (zero blur, zero glass, zero gradients).
  */
 @Composable
 fun SolidPanel(
@@ -25,7 +24,7 @@ fun SolidPanel(
     shape: Shape = CamShapes.Card,
     backgroundColor: Color = CamColors.PanelFill,
     borderColor: Color = CamColors.PanelBorder,
-    borderWidth: Dp = 1.dp,
+    borderWidth: Dp = CamMetrics.Hairline,
     contentAlignment: Alignment = Alignment.Center,
     content: @Composable BoxScope.() -> Unit
 ) {

@@ -295,7 +295,38 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         }
         engine.setTorch(nextLum > 0)
         _state.update {
-            it.copy(flashMode = if (nextLum > 0) FlashMode.LED_AND_RING else FlashMode.OFF)
+            it.copy(flashMode = if (nextLum > 0) FlashMode.LED else FlashMode.OFF)
+        }
+    }
+
+    /**
+     * Cycles camera top-bar light button: 0 -> 10 -> 100 -> screen Ring Light -> 0
+     */
+    fun cycleQuickCameraLight() {
+        val s = _state.value
+        val curLum = s.halConfig.flashLuminanceValue
+        val isScreenRing = s.flashMode == FlashMode.RING || s.flashMode == FlashMode.LED_AND_RING
+        when {
+            curLum == 0 && !isScreenRing -> {
+                updateHalConfig { it.copy(flashLuminanceValue = 10, torchDutyPercent = 10) }
+                engine.setTorch(true)
+                _state.update { it.copy(flashMode = FlashMode.LED) }
+            }
+            curLum == 10 && !isScreenRing -> {
+                updateHalConfig { it.copy(flashLuminanceValue = 100, torchDutyPercent = 100) }
+                engine.setTorch(true)
+                _state.update { it.copy(flashMode = FlashMode.LED) }
+            }
+            curLum >= 100 && !isScreenRing -> {
+                updateHalConfig { it.copy(flashLuminanceValue = 0, torchDutyPercent = 0) }
+                engine.setTorch(false)
+                _state.update { it.copy(flashMode = FlashMode.RING) }
+            }
+            else -> {
+                updateHalConfig { it.copy(flashLuminanceValue = 0, torchDutyPercent = 0) }
+                engine.setTorch(false)
+                _state.update { it.copy(flashMode = FlashMode.OFF) }
+            }
         }
     }
 

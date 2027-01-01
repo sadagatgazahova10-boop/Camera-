@@ -11,30 +11,36 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 
 /**
- * Pro Dark Studio palette for TECNO Camon 30S Pro (TECNO-CLA6, 6.78" curved AMOLED).
- * No blur, no translucency, no neon gradients, uniform 16.dp cards / 12.dp buttons.
+ * Minimalist Leica LUX / Halide / Final Cut Camera inspired dark studio palette.
+ * Zero blur, zero glass, zero gradients, single restrained #FFD60A accent.
  */
 object CamColors {
-    val AmoledBlack = Color(0xFF0A0A0C)
-    val PureBlack = Color(0xFF000000)
-    val PanelFill = Color(0xFF141417)
-    val PanelActive = Color(0xFF1F1F24)
-    val PanelElevated = Color(0xFF19191D)
-    val PanelBorder = Color(0xFF26262C)
+    val PureBlack = Color(0xFF000000)      // CameraScreen background
+    val AmoledBlack = Color(0xFF0B0B0D)    // Home / Settings background
+    val PanelFill = Color(0xFF161619)      // Matte card / button surface
+    val PanelActive = Color(0xFF1F1F24)    // Subtle active tonal lift
+    val PanelElevated = Color(0xFF1B1B1F)  // Sheet surface
+    val PanelBorder = Color(0xFF26262B)    // Hairline 0.75.dp border
     val PanelBorderActive = Color(0xFFFFD60A)
-    val PanelBorderWhite = Color(0xFFFFFFFF)
-    val CameraGold = Color(0xFFFFD60A)
-    val RecordRed = Color(0xFFFF3B30)
+    val PanelBorderWhite = Color(0xFFF5F5F7)
+    val CameraGold = Color(0xFFFFD60A)     // Active icon / 4.dp dot / focus reticle only
+    val RecordRed = Color(0xFFFF3B30)      // Recording only
     val FpsGreen = Color(0xFF30D158)
     val FpsAmber = Color(0xFFFFB340)
     val TextPrimary = Color(0xFFF5F5F7)
-    val TextSecondary = Color(0xFF8E8E93)
+    val TextSecondary = Color(0xFF7D7D85)
 }
 
 object CamShapes {
     val Button = RoundedCornerShape(12.dp)
     val Card = RoundedCornerShape(16.dp)
-    val Preview = RoundedCornerShape(18.dp)
+    val Hero = RoundedCornerShape(20.dp)
+    val Preview = RoundedCornerShape(20.dp)
+}
+
+object CamMetrics {
+    val Hairline = 0.75.dp
+    val ScreenPadding = 16.dp
 }
 
 object ExpressiveSprings {

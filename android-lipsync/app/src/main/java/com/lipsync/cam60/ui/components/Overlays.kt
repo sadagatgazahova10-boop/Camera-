@@ -8,7 +8,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,6 +19,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -29,7 +31,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -37,12 +38,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lipsync.cam60.ui.theme.CamColors
-import com.lipsync.cam60.ui.theme.CamShapes
 import com.lipsync.cam60.ui.theme.ExpressiveSprings
 import kotlin.math.abs
 import kotlin.math.cos
@@ -72,10 +71,8 @@ fun RingLightOverlay(
             .graphicsLayer { this.alpha = alpha }
             .border(
                 width = borderThickness,
-                brush = Brush.radialGradient(
-                    colors = listOf(lightColor, lightColor.copy(alpha = 0.92f))
-                ),
-                shape = RoundedCornerShape(18.dp)
+                color = lightColor,
+                shape = RoundedCornerShape(20.dp)
             )
     )
 }
@@ -83,8 +80,8 @@ fun RingLightOverlay(
 @Composable
 fun RuleOfThirdsGrid(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier.fillMaxSize()) {
-        val stroke = 1.dp.toPx()
-        val lineColor = Color(0x44FFFFFF)
+        val stroke = 0.75.dp.toPx()
+        val lineColor = Color(0x40FFFFFF)
         val w = size.width
         val h = size.height
         drawLine(lineColor, Offset(w / 3f, 0f), Offset(w / 3f, h), stroke)
@@ -100,7 +97,7 @@ fun HorizontalLevelGauge(
     modifier: Modifier = Modifier
 ) {
     val isLevel = abs(angleDeg) < 1.2f
-    val color = if (isLevel) CamColors.CameraGold else Color(0xCCFFFFFF)
+    val color = if (isLevel) CamColors.CameraGold else Color(0xBBFFFFFF)
     val smoothAngle by animateFloatAsState(
         targetValue = angleDeg,
         animationSpec = ExpressiveSprings.crisp(),
@@ -109,18 +106,18 @@ fun HorizontalLevelGauge(
 
     Canvas(
         modifier = modifier
-            .width(160.dp)
+            .width(148.dp)
             .height(20.dp)
     ) {
         val cy = size.height / 2f
         val cx = size.width / 2f
-        drawLine(Color(0x66FFFFFF), Offset(cx - 72f, cy), Offset(cx - 42f, cy), 1.5f, StrokeCap.Round)
-        drawLine(Color(0x66FFFFFF), Offset(cx + 42f, cy), Offset(cx + 72f, cy), 1.5f, StrokeCap.Round)
+        drawLine(Color(0x55FFFFFF), Offset(cx - 66f, cy), Offset(cx - 38f, cy), 1.2.dp.toPx(), StrokeCap.Round)
+        drawLine(Color(0x55FFFFFF), Offset(cx + 38f, cy), Offset(cx + 66f, cy), 1.2.dp.toPx(), StrokeCap.Round)
         val rad = Math.toRadians(smoothAngle.toDouble())
-        val dx = (cos(rad) * 34.0).toFloat()
-        val dy = (sin(rad) * 34.0).toFloat()
-        drawLine(color, Offset(cx - dx, cy - dy), Offset(cx + dx, cy + dy), if (isLevel) 2.5f else 1.8f, StrokeCap.Round)
-        drawCircle(color, radius = 2.5f, center = Offset(cx, cy), style = Stroke(width = 1.2f))
+        val dx = (cos(rad) * 30.0).toFloat()
+        val dy = (sin(rad) * 30.0).toFloat()
+        drawLine(color, Offset(cx - dx, cy - dy), Offset(cx + dx, cy + dy), if (isLevel) 2.dp.toPx() else 1.4.dp.toPx(), StrokeCap.Round)
+        drawCircle(color, radius = 2.dp.toPx(), center = Offset(cx, cy), style = Stroke(width = 1.dp.toPx()))
     }
 }
 
@@ -136,15 +133,15 @@ fun FocusReticleOverlay(
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn() + scaleIn(initialScale = 1.22f, animationSpec = ExpressiveSprings.bouncy()),
+        enter = fadeIn() + scaleIn(initialScale = 1.18f, animationSpec = ExpressiveSprings.bouncy()),
         exit = fadeOut(),
         modifier = modifier
     ) {
-        val placeLeft = xPx > 620f
+        val placeLeft = xPx > 600f
         Row(
             modifier = Modifier.offset {
-                val ox = (xPx - 104f).roundToInt().coerceAtLeast(16)
-                val oy = (yPx - 104f).roundToInt().coerceAtLeast(16)
+                val ox = (xPx - 96f).roundToInt().coerceAtLeast(16)
+                val oy = (yPx - 96f).roundToInt().coerceAtLeast(16)
                 IntOffset(ox, oy)
             },
             verticalAlignment = Alignment.CenterVertically
@@ -155,17 +152,17 @@ fun FocusReticleOverlay(
             }
             Box(
                 modifier = Modifier
-                    .size(68.dp)
+                    .size(64.dp)
                     .border(
-                        width = 1.5.dp,
+                        width = 1.25.dp,
                         color = CamColors.CameraGold,
-                        shape = RoundedCornerShape(10.dp)
+                        shape = RoundedCornerShape(8.dp)
                     ),
                 contentAlignment = Alignment.TopCenter
             ) {
                 if (locked) {
                     Icon(
-                        imageVector = CamIcons.Lock,
+                        imageVector = Icons.Rounded.Lock,
                         contentDescription = "AE/AF Lock",
                         tint = CamColors.CameraGold,
                         modifier = Modifier
@@ -190,101 +187,52 @@ private fun VerticalExposureControl(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .height(110.dp)
-            .width(28.dp)
+            .height(108.dp)
+            .width(26.dp)
     ) {
         Icon(
-            imageVector = CamIcons.Sun,
-            contentDescription = "Экспозиция",
+            imageVector = Icons.Rounded.WbSunny,
+            contentDescription = "EV",
             tint = CamColors.CameraGold,
             modifier = Modifier.size(14.dp)
         )
         Box(
-            modifier = Modifier.size(width = 28.dp, height = 90.dp),
+            modifier = Modifier.size(width = 26.dp, height = 88.dp),
             contentAlignment = Alignment.Center
         ) {
             Slider(
                 value = exposureNorm,
                 onValueChange = onExposureChange,
                 modifier = Modifier
-                    .width(90.dp)
+                    .width(88.dp)
                     .graphicsLayer { rotationZ = -90f },
                 colors = SliderDefaults.colors(
                     thumbColor = CamColors.CameraGold,
                     activeTrackColor = CamColors.CameraGold,
-                    inactiveTrackColor = CamColors.PanelActive
+                    inactiveTrackColor = Color(0x44FFFFFF)
                 )
             )
         }
     }
 }
 
+/**
+ * Clean minimalist countdown: large thin white numeral only (zero boxy card).
+ */
 @Composable
 fun CountdownOverlay(secondsLeft: Int, modifier: Modifier = Modifier) {
     AnimatedVisibility(
         visible = secondsLeft > 0,
-        enter = fadeIn() + scaleIn(initialScale = 1.3f, animationSpec = ExpressiveSprings.bouncy()),
-        exit = fadeOut() + scaleOut(targetScale = 0.78f),
+        enter = fadeIn() + scaleIn(initialScale = 1.25f, animationSpec = ExpressiveSprings.bouncy()),
+        exit = fadeOut() + scaleOut(targetScale = 0.8f),
         modifier = modifier
     ) {
-        SolidPanel(
-            shape = CamShapes.Card,
-            backgroundColor = CamColors.PanelFill,
-            borderColor = CamColors.CameraGold,
-            borderWidth = 2.dp,
-            modifier = Modifier.size(116.dp)
-        ) {
-            Text(
-                text = secondsLeft.toString(),
-                color = CamColors.CameraGold,
-                fontSize = 60.sp,
-                fontWeight = FontWeight.Bold,
-                style = TextStyle(fontFeatureSettings = "tnum")
-            )
-        }
-    }
-}
-
-@Composable
-fun SavedToastBanner(
-    message: String?,
-    modifier: Modifier = Modifier
-) {
-    AnimatedVisibility(
-        visible = message != null,
-        enter = fadeIn(),
-        exit = fadeOut(),
-        modifier = modifier
-    ) {
-        if (message != null) {
-            SolidPanel(
-                shape = CamShapes.Button,
-                backgroundColor = CamColors.PanelActive,
-                borderColor = CamColors.FpsGreen,
-                modifier = Modifier.padding(horizontal = 16.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = CamIcons.CheckCircle,
-                        contentDescription = null,
-                        tint = CamColors.FpsGreen,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = message,
-                        color = CamColors.TextPrimary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(fontFeatureSettings = "tnum")
-                    )
-                }
-            }
-        }
+        Text(
+            text = secondsLeft.toString(),
+            color = Color.White,
+            fontSize = 112.sp,
+            fontWeight = FontWeight.ExtraLight,
+            style = TextStyle(fontFeatureSettings = "tnum")
+        )
     }
 }

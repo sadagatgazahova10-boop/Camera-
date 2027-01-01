@@ -11,11 +11,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -40,48 +44,47 @@ fun PermissionScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             SolidPanel(
-                shape = CamShapes.Card,
+                shape = CircleShape,
                 backgroundColor = CamColors.PanelFill,
                 borderColor = CamColors.PanelBorder,
                 modifier = Modifier.size(72.dp)
             ) {
                 Icon(
-                    imageVector = CamIcons.Videocam,
+                    imageVector = Icons.Rounded.Videocam,
                     contentDescription = null,
-                    tint = CamColors.CameraGold,
+                    tint = CamColors.TextPrimary,
                     modifier = Modifier.size(30.dp)
                 )
             }
 
             Text(
-                text = "LipSync Cam 60",
+                text = "Cam 60",
                 color = CamColors.TextPrimary,
                 fontSize = 22.sp,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.SemiBold
             )
 
             Text(
-                text = "Разрешите камеру и аудио для съёмки 1080p 60 fps и записи музыки из YouTube Music / ReVanced без остановки фонового воспроизведения.",
+                text = "Нужен доступ к камере и аудио",
                 color = CamColors.TextSecondary,
-                fontSize = 13.5.sp,
-                textAlign = TextAlign.Center,
-                lineHeight = 19.sp
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center
             )
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
 
             SolidPanel(
-                shape = CamShapes.Button,
-                backgroundColor = CamColors.PanelActive,
-                borderColor = CamColors.CameraGold,
+                shape = CamShapes.Card,
+                backgroundColor = CamColors.TextPrimary,
+                borderColor = CamColors.TextPrimary,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
                     .clickable(onClick = onRequestPermissions)
             ) {
                 Text(
-                    text = "Разрешить камеру и аудио",
-                    color = CamColors.CameraGold,
+                    text = "Разрешить",
+                    color = Color.Black,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1
@@ -89,16 +92,16 @@ fun PermissionScreen(
             }
 
             SolidPanel(
-                shape = CamShapes.Button,
+                shape = CamShapes.Card,
                 backgroundColor = CamColors.PanelFill,
                 borderColor = CamColors.PanelBorder,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(44.dp)
+                    .height(46.dp)
                     .clickable(onClick = onRequestCameraOnly)
             ) {
                 Text(
-                    text = "Только камера (без звука)",
+                    text = "Только камера",
                     color = CamColors.TextPrimary,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,

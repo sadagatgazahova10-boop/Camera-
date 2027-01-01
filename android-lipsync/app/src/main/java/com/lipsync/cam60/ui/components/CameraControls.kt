@@ -29,6 +29,31 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.Brightness7
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Flip
+import androidx.compose.material.icons.rounded.FlipCameraAndroid
+import androidx.compose.material.icons.rounded.Grid3x3
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -61,6 +86,7 @@ import com.lipsync.cam60.model.MusicTrackState
 import com.lipsync.cam60.model.RenderPipeline
 import com.lipsync.cam60.model.VideoResolution
 import com.lipsync.cam60.ui.theme.CamColors
+import com.lipsync.cam60.ui.theme.CamMetrics
 import com.lipsync.cam60.ui.theme.CamShapes
 import com.lipsync.cam60.ui.theme.ExpressiveSprings
 import kotlin.math.abs
@@ -90,9 +116,9 @@ fun TopCameraBar(
         else -> CamColors.TextSecondary
     }
     val audioIcon = when (state.audioMode) {
-        AudioMode.INTERNAL -> CamIcons.MusicNote
-        AudioMode.MIC -> CamIcons.Mic
-        AudioMode.MUTE -> CamIcons.MicOff
+        AudioMode.INTERNAL -> Icons.Rounded.MusicNote
+        AudioMode.MIC -> Icons.Rounded.Mic
+        AudioMode.MUTE -> Icons.Rounded.VolumeOff
     }
 
     Row(
@@ -133,7 +159,7 @@ fun TopCameraBar(
         )
 
         TopGridIconButton(
-            icon = CamIcons.Menu,
+            icon = Icons.Rounded.Menu,
             text = "МЕНЮ",
             active = state.showQuickSettings,
             onClick = onMenuClick,
@@ -153,7 +179,7 @@ private fun TopGridButton(
     SolidPanel(
         shape = CamShapes.Button,
         backgroundColor = if (active) CamColors.PanelActive else CamColors.PanelFill,
-        borderColor = if (active) CamColors.CameraGold else CamColors.PanelBorder,
+        borderColor = CamColors.PanelBorder,
         modifier = modifier
             .height(42.dp)
             .clickable(onClick = onClick)
@@ -184,7 +210,7 @@ private fun TopGridIconButton(
     SolidPanel(
         shape = CamShapes.Button,
         backgroundColor = if (active) CamColors.PanelActive else CamColors.PanelFill,
-        borderColor = if (active) CamColors.CameraGold else CamColors.PanelBorder,
+        borderColor = CamColors.PanelBorder,
         modifier = modifier
             .height(42.dp)
             .clickable(onClick = onClick)
@@ -386,19 +412,19 @@ fun MusicTrackStrip(
             }
 
             SmallSquareAction(
-                icon = CamIcons.SkipPrev,
+                icon = Icons.Rounded.SkipPrevious,
                 contentDesc = "К точке старта",
                 active = false,
                 onClick = onSeekStart
             )
             SmallSquareAction(
-                icon = if (track.isPlaying) CamIcons.Pause else CamIcons.Play,
+                icon = if (track.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 contentDesc = if (track.isPlaying) "Пауза" else "Играть",
                 active = track.isPlaying,
                 onClick = onTogglePlay
             )
             SmallSquareAction(
-                icon = CamIcons.Settings,
+                icon = Icons.Rounded.Tune,
                 contentDesc = "Настройки музыки",
                 active = false,
                 onClick = onOpenAudioPanel
@@ -416,8 +442,8 @@ private fun SmallSquareAction(
 ) {
     SolidPanel(
         shape = RoundedCornerShape(10.dp),
-        backgroundColor = if (active) CamColors.PanelActive else Color(0xFF232328),
-        borderColor = if (active) CamColors.CameraGold else CamColors.PanelBorder,
+        backgroundColor = if (active) CamColors.PanelActive else CamColors.AmoledBlack,
+        borderColor = CamColors.PanelBorder,
         modifier = Modifier
             .size(36.dp)
             .clickable(onClick = onClick)
@@ -426,7 +452,7 @@ private fun SmallSquareAction(
             imageVector = icon,
             contentDescription = contentDesc,
             tint = if (active) CamColors.CameraGold else CamColors.TextPrimary,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(17.dp)
         )
     }
 }
@@ -450,24 +476,41 @@ fun QualityPanel(
 ) {
     AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut(), modifier = modifier) {
         SolidPanel(
-            shape = CamShapes.Card,
+            shape = CamShapes.Hero,
+            backgroundColor = CamColors.PanelElevated,
+            borderColor = CamColors.PanelBorder,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
         ) {
             Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.HighQuality, null, tint = CamColors.TextSecondary, modifier = Modifier.size(18.dp))
                     GridOptionButton("1080p", resolution == VideoResolution.HD_1080, { onSelectResolution(VideoResolution.HD_1080) }, Modifier.weight(1f))
                     GridOptionButton("720p", resolution == VideoResolution.HD_720, { onSelectResolution(VideoResolution.HD_720) }, Modifier.weight(1f))
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Speed, null, tint = CamColors.TextSecondary, modifier = Modifier.size(18.dp))
                     GridOptionButton("60", targetFps == 60, { onSelectFps(60) }, Modifier.weight(1f))
                     GridOptionButton("30", targetFps == 30, { onSelectFps(30) }, Modifier.weight(1f))
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Layers, null, tint = CamColors.TextSecondary, modifier = Modifier.size(18.dp))
                     GridOptionButton("GL", pipeline == RenderPipeline.GL, { onSelectPipeline(RenderPipeline.GL) }, Modifier.weight(1f))
                     GridOptionButton("Direct", pipeline == RenderPipeline.DIRECT, { onSelectPipeline(RenderPipeline.DIRECT) }, Modifier.weight(1f))
                 }
@@ -479,14 +522,14 @@ fun QualityPanel(
                     val fpsColor = if (liveFps >= 55f) CamColors.FpsGreen else CamColors.FpsAmber
                     SolidPanel(
                         shape = CamShapes.Button,
-                        backgroundColor = Color(0xFF141417),
+                        backgroundColor = CamColors.AmoledBlack,
                         borderColor = CamColors.PanelBorder,
                         modifier = Modifier
                             .weight(1f)
                             .height(38.dp)
                     ) {
                         Text(
-                            text = "Факт: ${"%.1f".format(liveFps)} fps • hfps:$hfpsLabel",
+                            text = "${"%.1f".format(liveFps)} fps · hfps:$hfpsLabel",
                             color = if (liveFps > 1f) fpsColor else CamColors.TextSecondary,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
@@ -501,18 +544,24 @@ fun QualityPanel(
                         backgroundColor = CamColors.PanelActive,
                         borderColor = CamColors.PanelBorder,
                         modifier = Modifier
-                            .width(96.dp)
                             .height(38.dp)
                             .clickable(onClick = onOpenDiagnostics)
                     ) {
-                        Text(
-                            text = "Лог HAL",
-                            color = CamColors.TextPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(Icons.Rounded.BugReport, null, tint = CamColors.TextPrimary, modifier = Modifier.size(15.dp))
+                            Text(
+                                text = "HAL",
+                                color = CamColors.TextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
             }
@@ -542,23 +591,25 @@ fun AudioMusicPanel(
     val track = state.musicTrack
     AnimatedVisibility(visible = visible, enter = fadeIn(), exit = fadeOut(), modifier = modifier) {
         SolidPanel(
-            shape = CamShapes.Card,
+            shape = CamShapes.Hero,
+            backgroundColor = CamColors.PanelElevated,
+            borderColor = CamColors.PanelBorder,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
         ) {
             Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Row 1: 3 equal audio source buttons
+                // Row 1: 3 equal audio source buttons with crisp icons
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GridOptionButton("Внутр", state.audioMode == AudioMode.INTERNAL, { onSelectAudioMode(AudioMode.INTERNAL) }, Modifier.weight(1f))
-                    GridOptionButton("Микро", state.audioMode == AudioMode.MIC, { onSelectAudioMode(AudioMode.MIC) }, Modifier.weight(1f))
-                    GridOptionButton("Без зв.", state.audioMode == AudioMode.MUTE, { onSelectAudioMode(AudioMode.MUTE) }, Modifier.weight(1f))
+                    IconOptionButton(Icons.Rounded.VolumeUp, "Внутр", state.audioMode == AudioMode.INTERNAL, { onSelectAudioMode(AudioMode.INTERNAL) }, Modifier.weight(1f))
+                    IconOptionButton(Icons.Rounded.Mic, "Микро", state.audioMode == AudioMode.MIC, { onSelectAudioMode(AudioMode.MIC) }, Modifier.weight(1f))
+                    IconOptionButton(Icons.Rounded.VolumeOff, "Выкл", state.audioMode == AudioMode.MUTE, { onSelectAudioMode(AudioMode.MUTE) }, Modifier.weight(1f))
                 }
 
-                // Live audio signal meter bar (when internal or mic active)
+                // Live audio signal meter bar
                 if (state.audioMode != AudioMode.MUTE) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -567,23 +618,23 @@ fun AudioMusicPanel(
                     ) {
                         Text(
                             text = if (state.audioMode == AudioMode.INTERNAL) {
-                                if (state.internalAudioReady) "Захват: готов" else "Захват: не задан"
-                            } else "Микрофон",
+                                if (state.internalAudioReady) "Готов" else "Нет захвата"
+                            } else "Микро",
                             color = if (state.audioMode == AudioMode.INTERNAL && state.internalAudioReady) {
                                 CamColors.FpsGreen
                             } else CamColors.TextSecondary,
                             fontSize = 11.sp,
                             maxLines = 1,
                             softWrap = false,
-                            modifier = Modifier.width(108.dp)
+                            modifier = Modifier.width(82.dp)
                         )
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(8.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0xFF111114))
-                                .border(1.dp, CamColors.PanelBorder, RoundedCornerShape(4.dp))
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(CamColors.AmoledBlack)
+                                .border(CamMetrics.Hairline, CamColors.PanelBorder, RoundedCornerShape(3.dp))
                         ) {
                             Box(
                                 modifier = Modifier
@@ -598,8 +649,8 @@ fun AudioMusicPanel(
                 if (state.audioSilenceWarning != null) {
                     SolidPanel(
                         shape = CamShapes.Button,
-                        backgroundColor = Color(0xFF2B1D12),
-                        borderColor = CamColors.FpsAmber,
+                        backgroundColor = Color(0xFF211A10),
+                        borderColor = CamColors.FpsAmber.copy(alpha = 0.5f),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(onClick = onDismissSilenceWarning)
@@ -619,82 +670,82 @@ fun AudioMusicPanel(
                     SolidPanel(
                         shape = CamShapes.Button,
                         backgroundColor = CamColors.PanelActive,
-                        borderColor = CamColors.CameraGold,
+                        borderColor = CamColors.PanelBorder,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(40.dp)
+                            .height(42.dp)
                             .clickable(onClick = onOpenNotificationAccess)
                     ) {
-                        Text(
-                            text = "Разрешить доступ к плееру",
-                            color = CamColors.CameraGold,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.NotificationsActive, null, tint = CamColors.CameraGold, modifier = Modifier.size(17.dp))
+                            Text(
+                                text = "Доступ к плееру",
+                                color = CamColors.CameraGold,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 } else {
                     SolidPanel(
                         shape = CamShapes.Button,
-                        backgroundColor = Color(0xFF141417),
+                        backgroundColor = CamColors.AmoledBlack,
                         borderColor = CamColors.PanelBorder,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(onClick = onRefreshSessions)
                     ) {
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MusicNote,
+                                contentDescription = null,
+                                tint = if (track.isPlaying) CamColors.CameraGold else CamColors.TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = if (track.hasActivePlayer) track.title else "Нет активного трека",
+                                    text = if (track.hasActivePlayer) track.title else "Нет трека",
                                     color = CamColors.TextPrimary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = if (track.hasActivePlayer) track.appLabel else "Обновить",
-                                    color = CamColors.CameraGold,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                                if (track.hasActivePlayer) {
+                                    val posText = MediaAnalyzer.formatDuration(track.positionMs)
+                                    val durText = if (track.durationMs > 0L) MediaAnalyzer.formatDuration(track.durationMs) else "--:--"
+                                    Text(
+                                        text = "${track.appLabel} · $posText / $durText",
+                                        color = CamColors.TextSecondary,
+                                        fontSize = 10.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = TnumStyle
+                                    )
+                                }
                             }
-                            if (track.hasActivePlayer) {
-                                val posText = MediaAnalyzer.formatDuration(track.positionMs)
-                                val durText = if (track.durationMs > 0L) MediaAnalyzer.formatDuration(track.durationMs) else "--:--"
-                                Text(
-                                    text = "${track.artist.ifBlank { "Исполнитель" }} • $posText / $durText",
-                                    color = CamColors.TextSecondary,
-                                    fontSize = 10.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = TnumStyle
-                                )
-                            }
+                            Icon(Icons.Rounded.Refresh, null, tint = CamColors.TextSecondary, modifier = Modifier.size(17.dp))
                         }
                     }
 
-                    // Start offset slider + 2 equal buttons
+                    // Start offset slider
                     if (track.hasActivePlayer && track.durationMs > 0L) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Точка старта", color = CamColors.TextSecondary, fontSize = 11.sp)
+                                Text("Старт", color = CamColors.TextSecondary, fontSize = 11.sp)
                                 Text(
-                                    text = "Старт с ${MediaAnalyzer.formatDuration(track.startOffsetMs)}",
+                                    text = MediaAnalyzer.formatDuration(track.startOffsetMs),
                                     color = CamColors.CameraGold,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -713,22 +764,21 @@ fun AudioMusicPanel(
                                 )
                             )
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                GridOptionButton("Запомнить", false, onRememberCurrent, Modifier.weight(1f), heightDp = 36)
-                                GridOptionButton("С 00:00", track.startOffsetMs == 0L, onResetStart, Modifier.weight(1f), heightDp = 36)
+                                IconOptionButton(Icons.Rounded.BookmarkAdd, "Метка", false, onRememberCurrent, Modifier.weight(1f), heightDp = 36)
+                                IconOptionButton(Icons.Rounded.SkipPrevious, "00:00", track.startOffsetMs == 0L, onResetStart, Modifier.weight(1f), heightDp = 36)
                             }
                         }
                     }
 
-                    // Auto-start toggle row
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GridOptionButton(
-                            text = if (track.autoStartTrack) "Авто-старт: ВКЛ" else "Авто-старт: ВЫКЛ",
-                            selected = track.autoStartTrack,
-                            onClick = onToggleAutoStart,
-                            modifier = Modifier.weight(1f),
-                            heightDp = 38
-                        )
-                    }
+                    // Auto-start toggle
+                    IconOptionButton(
+                        icon = Icons.Rounded.PlayArrow,
+                        text = if (track.autoStartTrack) "Авто-старт" else "Вручную",
+                        selected = track.autoStartTrack,
+                        onClick = onToggleAutoStart,
+                        modifier = Modifier.fillMaxWidth(),
+                        heightDp = 38
+                    )
                 }
 
                 // Bluetooth sync offset compensation (-350..+350 ms)
@@ -737,12 +787,12 @@ fun AudioMusicPanel(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Синхра (BT наушники)", color = CamColors.TextSecondary, fontSize = 11.sp)
+                    Text("Синхра BT", color = CamColors.TextSecondary, fontSize = 11.sp)
                     Text(
                         text = "${if (state.syncOffsetMs > 0) "+" else ""}${state.syncOffsetMs} мс",
                         color = CamColors.CameraGold,
                         fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                         style = TnumStyle
                     )
                 }
@@ -753,19 +803,19 @@ fun AudioMusicPanel(
                             selected = state.syncOffsetMs == preset,
                             onClick = { onSelectSyncPreset(preset) },
                             modifier = Modifier.weight(1f),
-                            heightDp = 36
+                            heightDp = 34
                         )
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GridOptionButton("-10 мс", false, { onAdjustSync(-10) }, Modifier.weight(1f), heightDp = 36)
+                    GridOptionButton("-10", false, { onAdjustSync(-10) }, Modifier.weight(1f), heightDp = 34)
                     SolidPanel(
                         shape = CamShapes.Button,
-                        backgroundColor = Color(0xFF141417),
+                        backgroundColor = CamColors.AmoledBlack,
                         borderColor = CamColors.PanelBorder,
                         modifier = Modifier
                             .weight(1f)
-                            .height(36.dp)
+                            .height(34.dp)
                     ) {
                         Text(
                             text = "${if (state.syncOffsetMs > 0) "+" else ""}${state.syncOffsetMs}",
@@ -777,7 +827,7 @@ fun AudioMusicPanel(
                             style = TnumStyle
                         )
                     }
-                    GridOptionButton("+10 мс", false, { onAdjustSync(10) }, Modifier.weight(1f), heightDp = 36)
+                    GridOptionButton("+10", false, { onAdjustSync(10) }, Modifier.weight(1f), heightDp = 34)
                 }
             }
         }
@@ -817,21 +867,21 @@ fun QuickSettingsPanel(
             ) {
                 // Row 1
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MenuGridTile(CamIcons.RingLight, state.flashMode.labelRu, state.flashMode != FlashMode.OFF, onCycleFlash, Modifier.weight(1f))
-                    MenuGridTile(CamIcons.Flip, "Зеркало", state.mirrorFront, onToggleMirror, Modifier.weight(1f))
-                    MenuGridTile(CamIcons.Grid, "Сетка", state.showGrid, onToggleGrid, Modifier.weight(1f))
+                    MenuGridTile(Icons.Rounded.Brightness7, state.flashMode.labelRu, state.flashMode != FlashMode.OFF, onCycleFlash, Modifier.weight(1f))
+                    MenuGridTile(Icons.Rounded.Flip, "Зеркало", state.mirrorFront, onToggleMirror, Modifier.weight(1f))
+                    MenuGridTile(Icons.Rounded.Grid3x3, "Сетка", state.showGrid, onToggleGrid, Modifier.weight(1f))
                 }
                 // Row 2
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MenuGridTile(CamIcons.Level, "Уровень", state.showLevel, onToggleLevel, Modifier.weight(1f))
-                    MenuGridTile(CamIcons.Sliders, "Фильтры", state.showFilterStrip, onToggleFilters, Modifier.weight(1f))
-                    MenuGridTile(CamIcons.HalDiag, "HAL лог", false, onOpenDiagnostics, Modifier.weight(1f))
+                    MenuGridTile(Icons.Rounded.ScreenRotation, "Уровень", state.showLevel, onToggleLevel, Modifier.weight(1f))
+                    MenuGridTile(Icons.Rounded.Tune, "Фильтры", state.showFilterStrip, onToggleFilters, Modifier.weight(1f))
+                    MenuGridTile(Icons.Rounded.BugReport, "HAL", false, onOpenDiagnostics, Modifier.weight(1f))
                 }
                 // Row 3
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MenuGridTile(CamIcons.Timer, "Таймер: ${state.timerOption.label}", state.timerOption.seconds > 0, onCycleTimer, Modifier.weight(1f))
-                    MenuGridTile(CamIcons.AutoStop, "Стоп: ${state.autoStopOption.label}", state.autoStopOption.seconds > 0, onCycleAutoStop, Modifier.weight(1f))
-                    MenuGridTile(CamIcons.Close, "Закрыть", false, onClose, Modifier.weight(1f))
+                    MenuGridTile(Icons.Rounded.Timer, state.timerOption.label, state.timerOption.seconds > 0, onCycleTimer, Modifier.weight(1f))
+                    MenuGridTile(Icons.Rounded.StopCircle, state.autoStopOption.label, state.autoStopOption.seconds > 0, onCycleAutoStop, Modifier.weight(1f))
+                    MenuGridTile(Icons.Rounded.Close, "Закрыть", false, onClose, Modifier.weight(1f))
                 }
 
                 if (state.flashMode == FlashMode.RING || state.flashMode == FlashMode.LED_AND_RING) {
@@ -883,8 +933,8 @@ private fun MenuGridTile(
 ) {
     SolidPanel(
         shape = CamShapes.Button,
-        backgroundColor = if (active) CamColors.PanelActive else Color(0xFF232328),
-        borderColor = if (active) CamColors.CameraGold else CamColors.PanelBorder,
+        backgroundColor = if (active) CamColors.PanelActive else CamColors.PanelFill,
+        borderColor = CamColors.PanelBorder,
         modifier = modifier
             .height(56.dp)
             .clickable(onClick = onClick)
@@ -898,13 +948,50 @@ private fun MenuGridTile(
                 imageVector = icon,
                 contentDescription = label,
                 tint = if (active) CamColors.CameraGold else CamColors.TextPrimary,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(19.dp)
             )
             Text(
                 text = label,
                 color = if (active) CamColors.CameraGold else CamColors.TextPrimary,
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
+                style = TnumStyle
+            )
+        }
+    }
+}
+
+@Composable
+private fun IconOptionButton(
+    icon: ImageVector,
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    heightDp: Int = 40
+) {
+    val tint = if (selected) CamColors.CameraGold else CamColors.TextPrimary
+    SolidPanel(
+        shape = CamShapes.Button,
+        backgroundColor = if (selected) CamColors.PanelActive else CamColors.AmoledBlack,
+        borderColor = CamColors.PanelBorder,
+        modifier = modifier
+            .height(heightDp.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+            Text(
+                text = text,
+                color = tint,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Clip,
@@ -924,8 +1011,8 @@ private fun GridOptionButton(
 ) {
     SolidPanel(
         shape = CamShapes.Button,
-        backgroundColor = if (selected) CamColors.PanelActive else Color(0xFF232328),
-        borderColor = if (selected) CamColors.CameraGold else CamColors.PanelBorder,
+        backgroundColor = if (selected) CamColors.PanelActive else CamColors.AmoledBlack,
+        borderColor = CamColors.PanelBorder,
         modifier = modifier
             .height(heightDp.dp)
             .clickable(onClick = onClick)
@@ -934,7 +1021,7 @@ private fun GridOptionButton(
             text = text,
             color = if (selected) CamColors.CameraGold else CamColors.TextPrimary,
             fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Clip,
@@ -1112,7 +1199,7 @@ fun ShutterRow(
                 )
             } else {
                 Icon(
-                    imageVector = CamIcons.Play,
+                    imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = "Нет записей",
                     tint = CamColors.TextSecondary,
                     modifier = Modifier.size(16.dp)
@@ -1183,7 +1270,7 @@ fun ShutterRow(
                 .clickable(onClick = onFlipClick)
         ) {
             Icon(
-                imageVector = CamIcons.CameraSwitch,
+                imageVector = Icons.Rounded.FlipCameraAndroid,
                 contentDescription = "Переключить камеру",
                 tint = CamColors.TextPrimary,
                 modifier = Modifier
