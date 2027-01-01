@@ -83,7 +83,6 @@ fun CameraScreen(
     val context = LocalContext.current
     val activity = context as? Activity
 
-    // Boost screen brightness when Ring Light is active; restore cleanly on disable/dispose
     val ringLightActive = state.flashMode == FlashMode.RING || state.flashMode == FlashMode.LED_AND_RING
     DisposableEffect(ringLightActive, state.ringLightBrightness) {
         val window = activity?.window
@@ -103,7 +102,6 @@ fun CameraScreen(
         }
     }
 
-    // Load thumbnail of latest recorded clip/photo
     var latestThumb by remember { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(state.latestMedia?.uri) {
         val item = state.latestMedia
@@ -114,7 +112,6 @@ fun CameraScreen(
         } else null
     }
 
-    // Focus reticle state
     var previewSize by remember { mutableStateOf(IntSize(1080, 1920)) }
     var focusVisible by remember { mutableStateOf(false) }
     var focusX by remember { mutableFloatStateOf(0f) }
@@ -123,7 +120,7 @@ fun CameraScreen(
 
     LaunchedEffect(focusHideTick, state.aeAfLocked) {
         if (focusVisible && !state.aeAfLocked) {
-            delay(3200)
+            delay(3000)
             focusVisible = false
         }
     }
@@ -136,7 +133,7 @@ fun CameraScreen(
             .fillMaxSize()
             .background(CamColors.AmoledBlack)
     ) {
-        // 1. Center 9:16 Camera Preview Frame (AMOLED black margins around curved edges / top / bottom)
+        // 1. Clean 9:16 Preview Surface (transparent status & navigation bars, pure AMOLED black frame)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -149,7 +146,7 @@ fun CameraScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp)
                     .aspectRatio(9f / 16f)
-                    .clip(RoundedCornerShape(30.dp))
+                    .clip(RoundedCornerShape(28.dp))
                     .background(Color(0xFF0A0A0C))
                     .onSizeChanged { previewSize = it }
                     .pointerInput(Unit) {
@@ -235,12 +232,10 @@ fun CameraScreen(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // Grid 3x3
                 if (state.showGrid) {
                     RuleOfThirdsGrid()
                 }
 
-                // Horizontal level gauge
                 if (state.showLevel) {
                     HorizontalLevelGauge(
                         angleDeg = state.levelAngleDeg,
@@ -248,27 +243,16 @@ fun CameraScreen(
                     )
                 }
 
-                // Ring Light screen frame
                 RingLightOverlay(
                     visible = ringLightActive,
                     brightness = state.ringLightBrightness,
                     warmth = state.ringLightWarmth
                 )
 
-                // Photo shutter white pulse
-                AnimatedVisibility(
-                    visible = state.flashPulse,
-                    enter = fadeIn(),
-                    exit = fadeOut()
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.White.copy(alpha = 0.68f))
-                    )
+                AnimatedVisibility(visible = state.flashPulse, enter = fadeIn(), exit = fadeOut()) {
+                    Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.65f)))
                 }
 
-                // Focus & Exposure slider overlay
                 FocusReticleOverlay(
                     visible = focusVisible,
                     xPx = focusX,
@@ -282,7 +266,6 @@ fun CameraScreen(
                     }
                 )
 
-                // Countdown 3/5/10s overlay
                 CountdownOverlay(
                     secondsLeft = state.countdownRemaining,
                     modifier = Modifier.align(Alignment.Center)
@@ -290,45 +273,24 @@ fun CameraScreen(
             }
         }
 
-        // 2. Top Floating Liquid Glass Bar & Popovers
+        // 2. Top Floating 36.dp Bar + Left-anchored 236.dp Quality Popover
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(top = 10.dp)
+                .padding(top = 8.dp)
                 .align(Alignment.TopCenter),
-            horizontalAlignment = Alignment.CenterHorizontally
+            horizontalAlignment = Alignment.Start
         ) {
             TopCameraBar(
                 state = state,
                 onQualityClick = viewModel::toggleQualityMenu,
+                onMicClick = viewModel::toggleAudioMode,
                 onFlashClick = viewModel::cycleFlashMode,
                 onMenuClick = viewModel::toggleQuickSettings,
+                onDiagnosticsClick = viewModel::openDiagnostics,
                 onUnlockAeAf = viewModel::unlockAeAf
             )
-
-            Spacer(Modifier.height(10.dp))
-
-            SavedToastCapsule(message = state.savedToast?.message)
-
-            if (state.errorBanner != null) {
-                Spacer(Modifier.height(8.dp))
-                LiquidGlassSurface(
-                    shape = CircleShape,
-                    strong = true,
-                    borderColor = CamColors.RecordRed.copy(alpha = 0.7f),
-                    modifier = Modifier
-                        .padding(horizontal = 18.dp)
-                        .clickable { viewModel.dismissError() }
-                ) {
-                    Text(
-                        text = state.errorBanner,
-                        color = CamColors.RecordRed,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                    )
-                }
-            }
 
             Spacer(Modifier.height(6.dp))
 
@@ -337,10 +299,12 @@ fun CameraScreen(
                 resolution = state.resolution,
                 targetFps = state.targetFps,
                 liveFps = state.fpsMetrics.liveFps,
+                hfpsLabel = state.diagnostics.hfpsStatus.shortLabel,
                 pipeline = state.pipeline,
                 onSelectResolution = viewModel::setResolution,
                 onSelectFps = viewModel::setTargetFps,
-                onSelectPipeline = viewModel::setPipeline
+                onSelectPipeline = viewModel::setPipeline,
+                onOpenDiagnostics = viewModel::openDiagnostics
             )
 
             QuickSettingsPanel(
@@ -355,27 +319,51 @@ fun CameraScreen(
                 onToggleMirror = viewModel::toggleMirrorFront,
                 onToggleGrid = viewModel::toggleGrid,
                 onToggleLevel = viewModel::toggleLevel,
-                onToggleAudio = viewModel::toggleAudioMode,
                 onCycleFlash = viewModel::cycleFlashMode,
                 onRingBrightness = viewModel::setRingLightBrightness,
                 onRingWarmth = viewModel::setRingLightWarmth,
-                onTogglePipeline = {
-                    val next = if (state.pipeline == RenderPipeline.GL) RenderPipeline.DIRECT else RenderPipeline.GL
-                    viewModel.setPipeline(next)
-                },
                 onOpenDiagnostics = viewModel::openDiagnostics
             )
+
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                SavedToastCapsule(message = state.savedToast?.message)
+            }
+
+            if (state.errorBanner != null) {
+                Spacer(Modifier.height(6.dp))
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    LiquidGlassSurface(
+                        shape = CircleShape,
+                        isMenu = true,
+                        borderColor = CamColors.GlassBorderSoft,
+                        modifier = Modifier
+                            .padding(horizontal = 24.dp)
+                            .clickable {
+                                viewModel.dismissError()
+                                viewModel.openDiagnostics()
+                            }
+                    ) {
+                        Text(
+                            text = "${state.errorBanner} • лог",
+                            color = CamColors.FpsAmber,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
         }
 
-        // 3. Bottom Liquid Glass Control Cluster
+        // 3. Bottom Floating Control Cluster (clean, airy, zero harsh edge cuts)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(bottom = 14.dp)
+                .padding(bottom = 12.dp)
                 .align(Alignment.BottomCenter),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             FilterStrip(
                 visible = state.showFilterStrip && !state.isRecording,
@@ -400,7 +388,6 @@ fun CameraScreen(
                 onFlipClick = viewModel::switchCamera
             )
 
-            // Swipe up on bottom mode pill opens quick settings (iOS 26 gesture)
             ModeSwitcherPill(
                 activeMode = state.mode,
                 onSelectMode = viewModel::setMode,

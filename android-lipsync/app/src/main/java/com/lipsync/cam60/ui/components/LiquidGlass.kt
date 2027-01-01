@@ -23,29 +23,28 @@ import androidx.compose.ui.unit.dp
 import com.lipsync.cam60.ui.theme.CamColors
 
 /**
- * iOS 26 Liquid Glass container:
- * translucent obsidian backdrop + subtle top specular highlight + crisp 1.dp inner rim.
- * Optional RenderEffect blur runs strictly on the small glass backdrop layer on API 31+,
- * keeping the camera preview texture 100% sharp with zero frame drops.
+ * Refined iOS 26 Liquid Glass surface:
+ * dark smoke translucency + ultra-thin 0.5.dp white rim + subtle top specular sheen.
+ * Hardware RenderEffect blur runs strictly on the glass backdrop (never blurs video!).
  */
 @Composable
 fun LiquidGlassSurface(
     modifier: Modifier = Modifier,
     shape: Shape = CircleShape,
-    strong: Boolean = false,
+    isMenu: Boolean = false,
     tint: Color? = null,
     borderColor: Color = CamColors.GlassBorder,
-    borderWidth: Dp = 1.dp,
-    blurRadiusPx: Float = 20f,
+    borderWidth: Dp = 0.5.dp,
+    blurRadiusPx: Float = 16f,
     contentAlignment: Alignment = Alignment.Center,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val baseFill = tint ?: if (strong) CamColors.GlassFillStrong else CamColors.GlassFill
+    val baseFill = tint ?: if (isMenu) CamColors.GlassFillMenu else CamColors.GlassFill
     val sheen = Brush.verticalGradient(
         colors = listOf(
-            Color(0x26FFFFFF),
-            Color(0x0AFFFFFF),
-            Color(0x05000000)
+            Color(0x14FFFFFF),
+            Color(0x05FFFFFF),
+            Color(0x00000000)
         )
     )
 
@@ -55,7 +54,6 @@ fun LiquidGlassSurface(
             .border(width = borderWidth, color = borderColor, shape = shape),
         contentAlignment = contentAlignment
     ) {
-        // Glass backdrop layer with optional hardware RenderEffect blur (API 31+)
         Box(
             modifier = Modifier
                 .matchParentSize()
@@ -73,6 +71,6 @@ fun LiquidGlassSurface(
     }
 }
 
-val OuterGlassRadius = RoundedCornerShape(28.dp)
-val InnerGlassRadius = RoundedCornerShape(20.dp)
-val ThumbnailRadius = RoundedCornerShape(14.dp)
+val PopoverRadius = RoundedCornerShape(22.dp)
+val InnerControlRadius = RoundedCornerShape(14.dp)
+val ThumbnailRadius = RoundedCornerShape(12.dp)

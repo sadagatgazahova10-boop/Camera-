@@ -6,10 +6,12 @@ import android.content.Context
 import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.graphics.SurfaceTexture
+import android.hardware.HardwareBuffer
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
@@ -17,7 +19,6 @@ import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.ImageReader
-import android.media.MediaCodec
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -25,6 +26,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.util.Log
 import android.util.Range
 import android.util.Size
 import android.view.Surface
@@ -34,6 +36,8 @@ import com.lipsync.cam60.model.FpsMetrics
 import com.lipsync.cam60.model.GlFilter
 import com.lipsync.cam60.model.HalDiagnosticState
 import com.lipsync.cam60.model.HalTagStatus
+import com.lipsync.cam60.model.HfpsProfileId
+import com.lipsync.cam60.model.ProbeAttemptRecord
 import com.lipsync.cam60.model.RenderPipeline
 import com.lipsync.cam60.model.VideoResolution
 import java.text.SimpleDateFormat
@@ -43,13 +47,13 @@ import java.util.concurrent.Executor
 import kotlin.math.roundToInt
 
 /**
- * Full Camera2 engine optimized for TECNO Camon 30S Pro (MediaTek Helio G100, CLA6-RU):
- * - Opens Front Camera (Device 1) by default
- * - Applies hfpsMode=1, autoFPSMode=0, recordState=0/1, Range(60, 60) in BOTH
- *   SessionConfiguration.sessionParameters AND every TEMPLATE_RECORD CaptureRequest
- * - Supports seamless GL (OpenGL ES 3.2 filters -> MediaCodec) and Direct (Camera2 -> MediaCodec)
- * - Auto-falls back to [30, 30] if HAL rejects 60 fps session configuration
- * - Tracks honest FPS strictly via CaptureResult.SENSOR_TIMESTAMP
+ * Production Camera2 engine tuned for TECNO Camon 30S Pro (TECNO-CLA6, Android 16 / API 36, mt6789):
+ * - ALL stream surfaces, SurfaceTexture buffers, and MediaCodec sizes are strictly landscape
+ *   (1920x1080 for 1080p, 1280x720 for 720p). Portrait 9:16 is handled only via GL matrix / orientationHint.
+ * - Uses SessionConfiguration(SESSION_REGULAR, outputConfigs, executor, callback) with TEMPLATE_RECORD
+ *   sessionParameters (hfpsMode=1, autoFPSMode=0, recordState=0/1, optional streamVipFlip=0, Range(60,60)).
+ * - Automatically disables VIDEO_STABILIZATION_MODE and LENS_OPTICAL_STABILIZATION_MODE and sets StreamUseCase=0.
+ * - Runs HfpsSessionProbe (A -> B -> C -> D -> E), caches winning profile, and logs every step under tag "LipSync60".
  */
 class Camera2Engine(
     private val context: Context,
@@ -79,7 +83,10 @@ class Camera2Engine(
         glRendererText = ren
         emitHalState()
     }
+
     private var jpegReader: ImageReader? = null
+    private var probePrivateReader: ImageReader? = null
+    private var probeYuvReader: ImageReader? = null
     private val videoRecorder = MediaCodecVideoRecorder(context)
     private var directEncoderSurface: Surface? = null
 
@@ -102,18 +109,22 @@ class Camera2Engine(
     private var photoModeActive: Boolean = false
     private var activeStreamSize: Size = Size(1920, 1080)
     private var sessionFallbackTo30: Boolean = false
+    private var activeProfile: HfpsSessionProbe.ProfileSpec? = null
     private var sensorOrientation: Int = 270
     private var pendingPhotoCallback: ((Uri?, String?) -> Unit)? = null
+    private var sessionGeneration: Int = 0
 
-    // Diagnostics state
+    // Diagnostics
     private var cachedReports: List<CameraDeviceReport> = emptyList()
     private var hfpsStatus = HalTagStatus.UNKNOWN
     private var autoFpsStatus = HalTagStatus.UNKNOWN
     private var recordStateStatus = HalTagStatus.UNKNOWN
+    private var vipFlipStatus = HalTagStatus.UNKNOWN
     private var lastHalMessage = "Инициализация…"
     private var glVersionText = "—"
     private var glRendererText = "—"
-    private val eventLogs = ArrayDeque<String>(40)
+    private val eventLogs = ArrayDeque<String>(60)
+    private val probeHistory = mutableListOf<ProbeAttemptRecord>()
 
     private var activeRepeatingBuilder: CaptureRequest.Builder? = null
 
@@ -126,7 +137,7 @@ class Camera2Engine(
             cameraExecutor = Executor { runnable -> handler.post(runnable) }
         }
         cachedReports = HalInspector.inspectAllCameras(cameraManager)
-        addLog("Найдено камер: ${cachedReports.size} (${cachedReports.joinToString { "ID${it.cameraId}:${it.hardwareLevel}" }})")
+        addLog("Камер: ${cachedReports.size} (${cachedReports.joinToString { "ID${it.cameraId}:${it.hardwareLevel}" }})")
         emitHalState()
     }
 
@@ -138,7 +149,7 @@ class Camera2Engine(
             glRenderer.setPreviewSurface(surface, width, height)
         }
         if (surface != null && cameraDevice != null && captureSession == null) {
-            createSession(fallbackTo30 = sessionFallbackTo30)
+            cameraHandler?.post { startProbeSequence() }
         }
     }
 
@@ -159,7 +170,6 @@ class Camera2Engine(
 
     private fun resolveCameraId(front: Boolean): String? {
         val ids = runCatching { cameraManager.cameraIdList }.getOrDefault(emptyArray())
-        // Prefer exact Device 1 for front, Device 0 for back when matching facing
         val preferred = if (front) "1" else "0"
         if (ids.contains(preferred)) {
             val facing = runCatching {
@@ -184,44 +194,45 @@ class Camera2Engine(
         isOpeningCamera = true
         currentCameraId = cameraId
         sessionFallbackTo30 = false
+        activeProfile = null
         fpsMeter.reset()
         onReadyChanged(false)
 
-        val characteristics = runCatching { cameraManager.getCameraCharacteristics(cameraId) }.getOrNull()
-        if (characteristics == null) {
+        val chars = runCatching { cameraManager.getCameraCharacteristics(cameraId) }.getOrNull()
+        if (chars == null) {
             isOpeningCamera = false
-            onError("Не удалось прочитать характеристики камеры $cameraId")
+            onError("Не удалось прочитать характеристики Device $cameraId")
             return
         }
-        currentCharacteristics = characteristics
-        sensorOrientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: if (isFront) 270 else 90
-        val hasFlash = characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+        currentCharacteristics = chars
+        sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: if (isFront) 270 else 90
+        val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
         val maxZoom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            characteristics.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.upper ?: 4f
+            chars.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.upper ?: 4f
         } else {
-            characteristics.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 4f
+            chars.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM) ?: 4f
         }
-        val expRange = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE) ?: Range(-12, 12)
-        val expStep = characteristics.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0.33f
+        val expRange = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE) ?: Range(-12, 12)
+        val expStep = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0.33f
         exposureIndex = exposureIndex.coerceIn(expRange.lower, expRange.upper)
         zoomRatio = zoomRatio.coerceIn(1f, maxZoom)
         onCameraCapabilities(hasFlash, maxZoom, expRange.lower, expRange.upper, expStep)
-
         updateGlMirrorState()
-        addLog("Открытие камеры ID=$cameraId (${if (isFront) "FRONT" else "BACK"}, flash=$hasFlash, orient=$sensorOrientation°)")
+
+        addLog("Открытие Device $cameraId (${if (isFront) "FRONT" else "BACK"}, flash=$hasFlash, orient=$sensorOrientation°)")
 
         runCatching {
             cameraManager.openCamera(cameraId, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
                     isOpeningCamera = false
                     cameraDevice = camera
-                    addLog("Камера ID=$cameraId открыта")
-                    createSession(fallbackTo30 = false)
+                    addLog("Device $cameraId открыт")
+                    startProbeSequence()
                 }
 
                 override fun onDisconnected(camera: CameraDevice) {
                     isOpeningCamera = false
-                    addLog("Камера ID=$cameraId отключена")
+                    addLog("Device $cameraId отключён")
                     camera.close()
                     cameraDevice = null
                     onReadyChanged(false)
@@ -229,8 +240,8 @@ class Camera2Engine(
 
                 override fun onError(camera: CameraDevice, error: Int) {
                     isOpeningCamera = false
-                    val msg = "Ошибка камеры $cameraId (код $error)"
-                    addLog(msg)
+                    val msg = "Ошибка Device $cameraId (код $error)"
+                    addLog(msg, isError = true)
                     camera.close()
                     cameraDevice = null
                     onReadyChanged(false)
@@ -239,23 +250,24 @@ class Camera2Engine(
             }, cameraHandler)
         }.onFailure { t ->
             isOpeningCamera = false
-            val msg = "Не удалось открыть камеру: ${t.message}"
-            addLog(msg)
+            val msg = "openCamera failed: ${t.message}"
+            addLog(msg, isError = true)
             onError(msg)
         }
     }
 
-    private fun chooseStreamSize(chars: CameraCharacteristics, desired: VideoResolution): Size {
-        val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return desired.landscapeSize()
-        val target = desired.landscapeSize()
+    /**
+     * Always picks strictly landscape dimensions: 1920x1080 (for 1080p) or 1280x720 (for 720p).
+     */
+    private fun chooseLandscapeStreamSize(chars: CameraCharacteristics, desired: VideoResolution): Size {
+        val target = desired.landscapeSize() // strictly 1920x1080 or 1280x720
+        val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return target
         val sizes = map.getOutputSizes(SurfaceTexture::class.java)?.toList().orEmpty()
         if (sizes.isEmpty()) return target
-        // Exact match first (1920x1080 or 1280x720)
         sizes.firstOrNull { it.width == target.width && it.height == target.height }?.let { return it }
-        // Closest 16:9 landscape resolution
         val targetRatio = target.width.toFloat() / target.height.toFloat()
         return sizes
-            .filter { it.width >= 640 && it.height >= 480 }
+            .filter { it.width >= it.height && it.width >= 640 }
             .minByOrNull { s ->
                 val ratioDiff = kotlin.math.abs(s.width.toFloat() / s.height.toFloat() - targetRatio)
                 val areaDiff = kotlin.math.abs(s.width * s.height - target.width * target.height) / 1_000_000f
@@ -267,70 +279,151 @@ class Camera2Engine(
         val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return Size(1920, 1080)
         val sizes = map.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
         return sizes
-            .filter { it.width <= 4096 && it.height <= 3072 }
+            .filter { it.width >= it.height && it.width <= 4096 && it.height <= 3072 }
             .maxByOrNull { it.width * it.height } ?: Size(1920, 1080)
     }
 
-    private fun createSession(fallbackTo30: Boolean) {
+    private fun startProbeSequence() {
+        val chars = currentCharacteristics ?: return
+        val streamSize = chooseLandscapeStreamSize(chars, resolution)
+        activeStreamSize = streamSize
+        val wants60 = targetFps >= 55 && !photoModeActive
+
+        // Always allow probe profiles A/B/C to supply a properly sized 1920x1080 PRIVATE/VIDEO_ENCODE surface
+        val hasEncoderSlot = true
+        val plan = HfpsSessionProbe.buildProbePlan(
+            cameraId = currentCameraId,
+            pipeline = pipeline,
+            width = streamSize.width,
+            height = streamSize.height,
+            wants60 = wants60,
+            characteristics = chars,
+            hasEncoderSurface = hasEncoderSlot
+        )
+
+        val gen = ++sessionGeneration
+        addLog("Запуск HfpsSessionProbe (${plan.joinToString("→") { it.id.title }}) ${streamSize.width}×${streamSize.height} ${pipeline.shortLabel}")
+        tryNextProfile(plan, index = 0, gen = gen, streamSize = streamSize)
+    }
+
+    private fun tryNextProfile(
+        plan: List<HfpsSessionProbe.ProfileSpec>,
+        index: Int,
+        gen: Int,
+        streamSize: Size
+    ) {
+        if (gen != sessionGeneration) return
         val device = cameraDevice ?: return
         val chars = currentCharacteristics ?: return
         val handler = cameraHandler ?: return
         val executor = cameraExecutor ?: return
 
-        closeSessionOnly()
-        sessionFallbackTo30 = fallbackTo30
+        if (index >= plan.size) {
+            lastHalMessage = "Все профили A–E отклонены HAL"
+            addLog(lastHalMessage, isError = true)
+            emitHalState()
+            onError("Ошибка конфигурации сессии Camera2")
+            return
+        }
+
+        val spec = plan[index]
+        closeSessionAndProbeReaders()
         fpsMeter.reset()
+        activeProfile = spec
 
-        val streamSize = chooseStreamSize(chars, resolution)
-        activeStreamSize = streamSize
-        val targetFpsEffective = if (fallbackTo30) 30 else targetFps
+        val allOutputSurfaces = mutableListOf<Surface>()
+        val repeatingTargets = mutableListOf<Surface>()
 
-        val surfaces = mutableListOf<Surface>()
-
+        // 1. Primary preview stream (strictly landscape 1920x1080 or 1280x720)
         if (pipeline == RenderPipeline.GL) {
             val oesSurface = glRenderer.initialize(streamSize.width, streamSize.height)
-            previewViewSurface?.let {
-                glRenderer.setPreviewSurface(it, previewViewWidth, previewViewHeight)
+            previewViewSurface?.let { glRenderer.setPreviewSurface(it, previewViewWidth, previewViewHeight) }
+            if (oesSurface == null) {
+                HfpsSessionProbe.recordAttempt(probeHistory, spec.id, false, "GL SurfaceTexture null", "—")
+                tryNextProfile(plan, index + 1, gen, streamSize)
+                return
             }
-            if (oesSurface != null) {
-                surfaces += oesSurface
-            }
+            allOutputSurfaces += oesSurface
+            repeatingTargets += oesSurface
             glRenderer.updateFilter(activeFilter, filterIntensity)
             updateGlMirrorState()
         } else {
-            val pSurface = previewViewSurface ?: return
-            surfaces += pSurface
-            directEncoderSurface?.takeIf { it.isValid }?.let {
-                surfaces += it
+            val pSurf = previewViewSurface
+            if (pSurf == null || !pSurf.isValid) {
+                return
             }
+            allOutputSurfaces += pSurf
+            repeatingTargets += pSurf
         }
 
+        // 2. Video encoder stream (0x22 IMPLEMENTATION_DEFINED, VIDEO_ENCODE usage, strictly landscape)
         if (photoModeActive) {
             val jSize = chooseJpegSize(chars)
-            jpegReader?.close()
             jpegReader = ImageReader.newInstance(jSize.width, jSize.height, ImageFormat.JPEG, 2).apply {
                 setOnImageAvailableListener({ reader ->
-                    val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
-                    handleCapturedJpeg(image)
+                    reader.acquireLatestImage()?.let { handleCapturedJpeg(it) }
                 }, handler)
             }
-            surfaces += jpegReader!!.surface
+            allOutputSurfaces += jpegReader!!.surface
+        } else if (spec.includeEncoderSurface) {
+            val realEnc = directEncoderSurface?.takeIf { it.isValid }
+            if (realEnc != null && pipeline == RenderPipeline.DIRECT) {
+                allOutputSurfaces += realEnc
+                repeatingTargets += realEnc
+            } else {
+                // Sized 1920x1080 PRIVATE surface matching stock Stream[5] (0x22, VIDEO_ENCODE)
+                val privateReader = runCatching {
+                    ImageReader.newInstance(
+                        streamSize.width,
+                        streamSize.height,
+                        ImageFormat.PRIVATE,
+                        3,
+                        HardwareBuffer.USAGE_VIDEO_ENCODE
+                    )
+                }.getOrElse {
+                    ImageReader.newInstance(streamSize.width, streamSize.height, ImageFormat.PRIVATE, 3)
+                }
+                privateReader.setOnImageAvailableListener({ r ->
+                    runCatching { r.acquireLatestImage()?.close() }
+                }, handler)
+                probePrivateReader = privateReader
+                allOutputSurfaces += privateReader.surface
+            }
         }
 
-        if (surfaces.isEmpty()) return
+        // 3. Optional YUV_420_888 stream (Profile B — exact replica of stock com.transsion.camera Stream[7])
+        if (!photoModeActive && spec.includeYuvStream) {
+            val yuvReader = ImageReader.newInstance(streamSize.width, streamSize.height, ImageFormat.YUV_420_888, 2)
+            yuvReader.setOnImageAvailableListener({ r ->
+                runCatching { r.acquireLatestImage()?.close() }
+            }, handler)
+            probeYuvReader = yuvReader
+            allOutputSurfaces += yuvReader.surface
+        }
 
-        val outputConfigs = surfaces.map { OutputConfiguration(it) }
+        // Build OutputConfigurations with StreamUseCase = 0 (DEFAULT)
+        val outputConfigs = allOutputSurfaces.map { surface ->
+            OutputConfiguration(surface).apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    runCatching {
+                        setStreamUseCase(CameraMetadata.SCALER_AVAILABLE_STREAM_USE_CASES_DEFAULT.toLong())
+                    }
+                }
+            }
+        }
+
         val template = if (photoModeActive) CameraDevice.TEMPLATE_PREVIEW else CameraDevice.TEMPLATE_RECORD
         val paramsBuilder = runCatching { device.createCaptureRequest(template) }.getOrNull()
-
-        if (paramsBuilder != null) {
+        val keySummary = if (paramsBuilder != null) {
             configureRequestBuilder(
                 builder = paramsBuilder,
                 chars = chars,
-                effectiveFps = targetFpsEffective,
+                spec = spec,
                 recordingFlag = isRecordingState,
-                includeTargets = false
+                updateDiagnostics = true
             )
+        } else {
+            "paramsBuilder=null"
         }
 
         val sessionConfig = SessionConfiguration(
@@ -339,98 +432,110 @@ class Camera2Engine(
             executor,
             object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(session: CameraCaptureSession) {
-                    if (cameraDevice !== device) {
+                    if (gen != sessionGeneration || cameraDevice !== device) {
                         runCatching { session.close() }
                         return
                     }
                     captureSession = session
-                    val modeTag = if (targetFpsEffective >= 55) "60fps (hfpsMode=1)" else "30fps"
-                    lastHalMessage = if (fallbackTo30) {
-                        "HAL отклонил 60 fps → fallback 30 fps"
+                    sessionFallbackTo30 = spec.id == HfpsProfileId.E_FALLBACK_30 && targetFps >= 55 && !photoModeActive
+                    if (spec.targetFps >= 55) {
+                        HfpsSessionProbe.rememberWinningProfile(
+                            currentCameraId, pipeline, streamSize.width, streamSize.height, spec.id
+                        )
+                    }
+                    HfpsSessionProbe.recordAttempt(
+                        probeHistory,
+                        spec.id,
+                        succeeded = true,
+                        detail = "onConfigured ${streamSize.width}×${streamSize.height} streams=${allOutputSurfaces.size}",
+                        keySummary = keySummary
+                    )
+                    lastHalMessage = if (sessionFallbackTo30) {
+                        "Fallback 30 fps (A–D отклонены)"
                     } else {
-                        "Сессия настроена: ${streamSize.width}×${streamSize.height} @ $modeTag (${pipeline.shortLabel})"
+                        "Профиль ${spec.id.title} (${spec.id.summary}) • ${streamSize.width}×${streamSize.height}"
                     }
                     addLog(lastHalMessage)
-                    startRepeating(session, surfaces, targetFpsEffective)
+                    startRepeating(session, repeatingTargets, spec)
                     emitHalState()
                     onReadyChanged(true)
                 }
 
                 override fun onConfigureFailed(session: CameraCaptureSession) {
-                    addLog("onConfigureFailed для $targetFpsEffective fps (${pipeline.shortLabel})")
-                    if (!fallbackTo30 && targetFps >= 55) {
-                        hfpsStatus = HalTagStatus.REJECTED
-                        lastHalMessage = "HAL отклонил sessionParameters 60 fps — откат на 30 fps"
-                        addLog(lastHalMessage)
-                        emitHalState()
-                        createSession(fallbackTo30 = true)
-                    } else {
-                        lastHalMessage = "Ошибка конфигурации сессии Camera2"
-                        emitHalState()
-                        onError(lastHalMessage)
-                    }
+                    if (gen != sessionGeneration) return
+                    runCatching { session.close() }
+                    HfpsSessionProbe.recordAttempt(
+                        probeHistory,
+                        spec.id,
+                        succeeded = false,
+                        detail = "onConfigureFailed (${streamSize.width}×${streamSize.height}, streams=${allOutputSurfaces.size})",
+                        keySummary = keySummary
+                    )
+                    emitHalState()
+                    tryNextProfile(plan, index + 1, gen, streamSize)
                 }
             }
         )
 
         if (paramsBuilder != null) {
-            sessionConfig.sessionParameters = paramsBuilder.build()
+            runCatching { sessionConfig.sessionParameters = paramsBuilder.build() }
+                .onFailure { t -> addLog("sessionParameters build err: ${t.message}", isError = true) }
         }
 
         runCatching {
             device.createCaptureSession(sessionConfig)
         }.onFailure { t ->
-            addLog("Исключение createCaptureSession: ${t.message}")
-            if (!fallbackTo30 && targetFps >= 55) {
-                hfpsStatus = HalTagStatus.REJECTED
-                emitHalState()
-                createSession(fallbackTo30 = true)
-            } else {
-                onError("Не удалось создать сессию камеры: ${t.message}")
-            }
+            HfpsSessionProbe.recordAttempt(
+                probeHistory,
+                spec.id,
+                succeeded = false,
+                detail = "${t.javaClass.simpleName}: ${t.message}",
+                keySummary = keySummary
+            )
+            emitHalState()
+            tryNextProfile(plan, index + 1, gen, streamSize)
         }
     }
 
     private fun startRepeating(
         session: CameraCaptureSession,
-        surfaces: List<Surface>,
-        effectiveFps: Int
+        targets: List<Surface>,
+        spec: HfpsSessionProbe.ProfileSpec
     ) {
         val device = cameraDevice ?: return
         val chars = currentCharacteristics ?: return
         val template = if (photoModeActive) CameraDevice.TEMPLATE_PREVIEW else CameraDevice.TEMPLATE_RECORD
         val builder = runCatching { device.createCaptureRequest(template) }.getOrNull() ?: return
 
-        surfaces.forEach { s ->
-            // Do not attach JPEG ImageReader to repeating request!
-            if (s !== jpegReader?.surface) {
+        targets.forEach { s ->
+            if (s.isValid && s !== jpegReader?.surface) {
                 builder.addTarget(s)
             }
         }
         configureRequestBuilder(
             builder = builder,
             chars = chars,
-            effectiveFps = effectiveFps,
+            spec = spec,
             recordingFlag = isRecordingState,
-            includeTargets = true
+            updateDiagnostics = false
         )
         activeRepeatingBuilder = builder
 
         runCatching {
             session.setRepeatingRequest(builder.build(), captureCallback, cameraHandler)
         }.onFailure { t ->
-            addLog("Ошибка setRepeatingRequest: ${t.message}")
+            addLog("setRepeatingRequest err: ${t.message}", isError = true)
         }
     }
 
     private fun configureRequestBuilder(
         builder: CaptureRequest.Builder,
         chars: CameraCharacteristics,
-        effectiveFps: Int,
+        spec: HfpsSessionProbe.ProfileSpec,
         recordingFlag: Boolean,
-        includeTargets: Boolean
-    ) {
-        val wants60 = effectiveFps >= 55 && !photoModeActive
+        updateDiagnostics: Boolean
+    ): String {
+        val wants60 = spec.targetFps >= 55 && !photoModeActive
         val fpsRange = if (wants60) {
             Range(60, 60)
         } else {
@@ -442,14 +547,14 @@ class Camera2Engine(
 
         builder.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
         builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+        builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+        builder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
         builder.set(
             CaptureRequest.CONTROL_AF_MODE,
             if (aeAfLocked) CaptureRequest.CONTROL_AF_MODE_AUTO
             else if (photoModeActive) CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
             else CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
         )
-        builder.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
-        builder.set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
         builder.set(CaptureRequest.CONTROL_AE_LOCK, aeAfLocked)
         builder.set(CaptureRequest.CONTROL_AWB_LOCK, aeAfLocked)
         builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, exposureIndex)
@@ -461,6 +566,20 @@ class Camera2Engine(
                 CaptureRequest.FLASH_MODE_OFF
             }
         )
+
+        // Force all stabilization OFF (Device 1 has no EIS on 60 fps)
+        runCatching {
+            builder.set(
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+            )
+        }
+        runCatching {
+            builder.set(
+                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_OFF
+            )
+        }
 
         // Zoom
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -476,42 +595,42 @@ class Camera2Engine(
             }
         }
 
-        // Disable EIS/stabilization hints when forcing 60 fps (HAL has no hfps EIS)
-        if (wants60) {
-            runCatching {
-                builder.set(
-                    CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-                    CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
-                )
-            }
-        }
-
-        // MediaTek / Transsion vendor tags for 1080p 60 fps unlock on TECNO Camon 30S Pro
         val hfpsReport = VendorKeys.setIntVendorKey(
-            builder, chars, VendorKeys.KEY_HFPS_MODE, if (wants60) 1 else 0
+            builder, chars, VendorKeys.KEY_HFPS_MODE, if (wants60) 1 else 0, spec.keyValueType
         )
         val autoFpsReport = VendorKeys.setIntVendorKey(
-            builder, chars, VendorKeys.KEY_AUTO_FPS_MODE, 0
+            builder, chars, VendorKeys.KEY_AUTO_FPS_MODE, 0, spec.keyValueType
         )
         val recStateReport = VendorKeys.setIntVendorKey(
-            builder, chars, VendorKeys.KEY_RECORD_STATE, if (recordingFlag) 1 else 0
+            builder, chars, VendorKeys.KEY_RECORD_STATE, if (recordingFlag) 1 else 0, spec.keyValueType
         )
+        val vipFlipReport = if (spec.includeVipFlip) {
+            VendorKeys.setIntVendorKey(builder, chars, VendorKeys.KEY_STREAM_VIP_FLIP, 0, spec.keyValueType)
+        } else {
+            null
+        }
 
-        if (includeTargets) {
-            hfpsStatus = mapApplyResult(hfpsReport.result, wants60)
-            autoFpsStatus = mapApplyResult(autoFpsReport.result, wants60 = false)
-            recordStateStatus = mapApplyResult(recStateReport.result, wants60 = false)
-            addLog("hfps=${hfpsReport.result} (${hfpsReport.detail}), autoFPS=${autoFpsReport.result}, recState=${recStateReport.result}")
+        if (updateDiagnostics) {
+            hfpsStatus = mapApplyResult(hfpsReport.result)
+            autoFpsStatus = mapApplyResult(autoFpsReport.result)
+            recordStateStatus = mapApplyResult(recStateReport.result)
+            if (vipFlipReport != null) vipFlipStatus = mapApplyResult(vipFlipReport.result)
+        }
+
+        return buildString {
+            append("ae=$fpsRange")
+            append(", hfps=${hfpsReport.result}(${hfpsReport.detail})")
+            append(", autoFPS=${autoFpsReport.result}")
+            append(", rec=${recStateReport.result}")
+            if (vipFlipReport != null) append(", vipFlip=${vipFlipReport.result}")
         }
     }
 
-    private fun mapApplyResult(res: VendorKeys.ApplyResult, wants60: Boolean): HalTagStatus {
-        return when (res) {
-            VendorKeys.ApplyResult.ARRAY_OK -> if (wants60) HalTagStatus.ACCEPTED else HalTagStatus.ACCEPTED
-            VendorKeys.ApplyResult.SCALAR_FALLBACK_OK -> HalTagStatus.FALLBACK_SCALAR
-            VendorKeys.ApplyResult.UNSUPPORTED -> HalTagStatus.UNSUPPORTED
-            VendorKeys.ApplyResult.FAILED -> HalTagStatus.REJECTED
-        }
+    private fun mapApplyResult(res: VendorKeys.ApplyResult): HalTagStatus = when (res) {
+        VendorKeys.ApplyResult.ARRAY_OK -> HalTagStatus.ACCEPTED
+        VendorKeys.ApplyResult.SCALAR_OK -> HalTagStatus.FALLBACK_SCALAR
+        VendorKeys.ApplyResult.UNSUPPORTED -> HalTagStatus.UNSUPPORTED
+        VendorKeys.ApplyResult.FAILED -> HalTagStatus.REJECTED
     }
 
     private val captureCallback = object : CameraCaptureSession.CaptureCallback() {
@@ -528,7 +647,6 @@ class Camera2Engine(
             val now = SystemClock.elapsedRealtime()
             if (now - lastFpsEmitMs >= 260L) {
                 lastFpsEmitMs = now
-                // Check HAL feedback for hfpsMode & actual fps
                 currentCharacteristics?.let { chars ->
                     if (targetFps >= 55 && !sessionFallbackTo30 && metrics.sampleCount >= 18) {
                         val hfpsEcho = VendorKeys.readIntResult(result, chars, VendorKeys.KEY_HFPS_MODE)
@@ -536,7 +654,7 @@ class Camera2Engine(
                             if (hfpsStatus == HalTagStatus.PARTIAL) hfpsStatus = HalTagStatus.ACCEPTED
                         } else if (metrics.liveFps in 10f..36f) {
                             hfpsStatus = HalTagStatus.PARTIAL
-                            lastHalMessage = "HAL держит ${"%.1f".format(metrics.liveFps)} fps (AE=${aeText ?: "?"}, hfpsEcho=${hfpsEcho ?: "?"})"
+                            lastHalMessage = "Профиль ${activeProfile?.id?.title ?: "?"}: ${"%.1f".format(metrics.liveFps)} fps (AE=${aeText ?: "?"}, hfpsEcho=${hfpsEcho ?: "?"})"
                         }
                     }
                 }
@@ -546,11 +664,13 @@ class Camera2Engine(
         }
     }
 
-    // ---- Recording ----
+    // ---- Recording (strictly landscape MediaCodec sizes!) ----
 
     fun startRecording(includeAudio: Boolean): Boolean {
         if (isRecordingState) return false
         val effectiveFps = if (sessionFallbackTo30) 30 else targetFps
+        val encW = activeStreamSize.width
+        val encH = activeStreamSize.height
         val bitrate = when {
             resolution == VideoResolution.HD_1080 && effectiveFps >= 55 -> 18_000_000
             resolution == VideoResolution.HD_1080 -> 14_000_000
@@ -560,34 +680,26 @@ class Camera2Engine(
 
         return try {
             if (pipeline == RenderPipeline.GL) {
-                // GL renders upright portrait 1080x1920 directly into MediaCodec -> orientationHint = 0!
+                // GL renders upright portrait rotated 90° CCW into strictly landscape 1920x1080 MediaCodec;
+                // orientationHint = 90 restores crisp upright 1080x1920 in every player / Instagram / Snapchat!
                 val encSurface = videoRecorder.start(
-                    width = resolution.portraitWidth,
-                    height = resolution.portraitHeight,
+                    width = encW,
+                    height = encH,
                     fps = effectiveFps,
                     bitrateBps = bitrate,
-                    orientationHintDeg = 0,
+                    orientationHintDeg = 90,
                     includeAudio = includeAudio
                 )
-                glRenderer.attachEncoderSurface(
-                    encSurface,
-                    resolution.portraitWidth,
-                    resolution.portraitHeight
-                ) {}
+                glRenderer.attachEncoderSurface(encSurface, encW, encH) {}
                 isRecordingState = true
                 updateRecordStateVendorTag(1)
-                addLog("Старт записи GL ${resolution.portraitWidth}×${resolution.portraitHeight}@${effectiveFps}fps, ${bitrate / 1_000_000}Мбит/с, audio=$includeAudio")
+                addLog("Старт GL ${encW}×${encH}@${effectiveFps}fps (hint=90°), ${bitrate / 1_000_000}Мбит/с")
                 true
             } else {
-                // Direct Camera2 -> MediaCodec input surface (landscape sensor buffer + rotation hint)
-                val orientationHint = if (isFront) {
-                    (sensorOrientation + 0) % 360
-                } else {
-                    sensorOrientation % 360
-                }
+                val orientationHint = sensorOrientation % 360
                 val encSurface = videoRecorder.start(
-                    width = activeStreamSize.width,
-                    height = activeStreamSize.height,
+                    width = encW,
+                    height = encH,
                     fps = effectiveFps,
                     bitrateBps = bitrate,
                     orientationHintDeg = orientationHint,
@@ -595,8 +707,8 @@ class Camera2Engine(
                 )
                 directEncoderSurface = encSurface
                 isRecordingState = true
-                addLog("Старт записи DIRECT ${activeStreamSize.width}×${activeStreamSize.height}@${effectiveFps}fps, hint=${orientationHint}°")
-                cameraHandler?.post { createSession(fallbackTo30 = sessionFallbackTo30) }
+                addLog("Старт Direct ${encW}×${encH}@${effectiveFps}fps (hint=$orientationHint°)")
+                cameraHandler?.post { startProbeSequence() }
                 true
             }
         } catch (t: Throwable) {
@@ -604,7 +716,7 @@ class Camera2Engine(
             videoRecorder.abort()
             directEncoderSurface = null
             onError("Не удалось начать запись: ${t.message}")
-            addLog("Ошибка старта записи: ${t.message}")
+            addLog("Ошибка старта записи: ${t.message}", isError = true)
             false
         }
     }
@@ -618,14 +730,14 @@ class Camera2Engine(
             glRenderer.detachEncoderSurface()
         } else {
             directEncoderSurface = null
-            cameraHandler?.post { createSession(fallbackTo30 = sessionFallbackTo30) }
+            cameraHandler?.post { startProbeSequence() }
         }
 
         val result = videoRecorder.stopAndSaveToGallery()
         if (result != null) {
             addLog("Сохранено: ${result.displayName} • ${result.analysis.width}×${result.analysis.height} • ${"%.1f".format(result.analysis.measuredFps)} fps • ${MediaAnalyzer.formatSizeMb(result.analysis.sizeBytes)}")
         } else {
-            addLog("Запись отменена или файл пуст")
+            addLog("Запись отменена или файл пуст", isError = true)
         }
         return result
     }
@@ -634,8 +746,9 @@ class Camera2Engine(
         val session = captureSession ?: return
         val builder = activeRepeatingBuilder ?: return
         val chars = currentCharacteristics ?: return
+        val pref = activeProfile?.keyValueType ?: VendorKeys.KeyValueType.INT_ARRAY_FIRST
         cameraHandler?.post {
-            VendorKeys.setIntVendorKey(builder, chars, VendorKeys.KEY_RECORD_STATE, value)
+            VendorKeys.setIntVendorKey(builder, chars, VendorKeys.KEY_RECORD_STATE, value, pref)
             runCatching { session.setRepeatingRequest(builder.build(), captureCallback, cameraHandler) }
         }
     }
@@ -657,8 +770,7 @@ class Camera2Engine(
                 capture.addTarget(reader.surface)
                 capture.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
                 capture.set(CaptureRequest.JPEG_QUALITY, 95.toByte())
-                val jpegOrient = if (isFront) (sensorOrientation + 0) % 360 else sensorOrientation % 360
-                capture.set(CaptureRequest.JPEG_ORIENTATION, jpegOrient)
+                capture.set(CaptureRequest.JPEG_ORIENTATION, sensorOrientation % 360)
                 capture.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, exposureIndex)
                 if (torchEnabled && currentCharacteristics?.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true) {
                     capture.set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
@@ -716,7 +828,7 @@ class Camera2Engine(
         pipeline = newPipeline
         photoModeActive = isPhotoMode
         if (changed && !isRecordingState) {
-            cameraHandler?.post { createSession(fallbackTo30 = false) }
+            cameraHandler?.post { startProbeSequence() }
             emitHalState()
         }
     }
@@ -733,8 +845,6 @@ class Camera2Engine(
     }
 
     private fun updateGlMirrorState() {
-        // Android Camera2 SurfaceTexture stMatrix mirrors front camera natively for selfie preview.
-        // Flipping X when mirrorFront == false restores non-mirrored image in BOTH preview and MP4.
         val flipX = isFront && !mirrorFront
         glRenderer.updateOrientationAndMirror(flipX = flipX, isPortraitRotated = true)
     }
@@ -792,7 +902,6 @@ class Camera2Engine(
         aeAfLocked = lockAeAf
 
         cameraHandler?.post {
-            // Map normalized portrait tap (0..1) into sensor active array
             val sx = when (sensorOrientation) {
                 270 -> ((1f - normY) * active.width()).roundToInt()
                 90 -> (normY * active.width()).roundToInt()
@@ -825,7 +934,6 @@ class Camera2Engine(
                 if (lockAeAf) CaptureRequest.CONTROL_AF_MODE_AUTO else CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
             )
 
-            // Trigger AF once
             runCatching {
                 builder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
                 session.capture(builder.build(), null, cameraHandler)
@@ -863,20 +971,24 @@ class Camera2Engine(
     }
 
     fun getCurrentDiagnostics(): HalDiagnosticState {
+        val historyCopy = synchronized(probeHistory) { probeHistory.toList() }
         return HalDiagnosticState(
             devices = cachedReports,
             activeCameraId = currentCameraId,
             pipeline = pipeline,
             targetFps = targetFps,
+            activeProfile = activeProfile?.id,
             hfpsStatus = hfpsStatus,
             autoFpsStatus = autoFpsStatus,
             recordStateStatus = recordStateStatus,
+            vipFlipStatus = vipFlipStatus,
             sessionFallbackTo30 = sessionFallbackTo30,
             lastHalMessage = lastHalMessage,
+            probeHistory = historyCopy,
             fpsMetrics = fpsMeter.snapshot(),
             glesVersion = glVersionText,
             glRenderer = glRendererText,
-            logs = eventLogs.toList()
+            logs = synchronized(eventLogs) { eventLogs.toList() }
         )
     }
 
@@ -884,10 +996,11 @@ class Camera2Engine(
         onHalUpdate(getCurrentDiagnostics())
     }
 
-    private fun addLog(message: String) {
+    private fun addLog(message: String, isError: Boolean = false) {
+        if (isError) Log.e(HfpsSessionProbe.TAG, message) else Log.i(HfpsSessionProbe.TAG, message)
         val stamp = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
         synchronized(eventLogs) {
-            if (eventLogs.size >= 40) eventLogs.removeFirst()
+            if (eventLogs.size >= 60) eventLogs.removeFirst()
             eventLogs.addLast("$stamp  $message")
         }
     }
@@ -896,12 +1009,14 @@ class Camera2Engine(
         if (isRecordingState) {
             stopRecording()
         }
+        sessionGeneration++
         cameraHandler?.post {
             closeCameraInternal(releaseGl = true)
         }
     }
 
     fun release() {
+        sessionGeneration++
         if (isRecordingState) {
             videoRecorder.abort()
             isRecordingState = false
@@ -913,20 +1028,24 @@ class Camera2Engine(
         cameraExecutor = null
     }
 
-    private fun closeSessionOnly() {
+    private fun closeSessionAndProbeReaders() {
         runCatching { captureSession?.stopRepeating() }
         runCatching { captureSession?.close() }
         captureSession = null
         activeRepeatingBuilder = null
+        runCatching { probePrivateReader?.close() }
+        probePrivateReader = null
+        runCatching { probeYuvReader?.close() }
+        probeYuvReader = null
+        runCatching { jpegReader?.close() }
+        jpegReader = null
     }
 
     private fun closeCameraInternal(releaseGl: Boolean) {
         onReadyChanged(false)
-        closeSessionOnly()
+        closeSessionAndProbeReaders()
         runCatching { cameraDevice?.close() }
         cameraDevice = null
-        runCatching { jpegReader?.close() }
-        jpegReader = null
         if (releaseGl) {
             glRenderer.release()
         }

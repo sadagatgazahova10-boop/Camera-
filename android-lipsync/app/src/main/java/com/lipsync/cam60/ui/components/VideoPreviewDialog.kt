@@ -1,6 +1,7 @@
 package com.lipsync.cam60.ui.components
 
 import android.content.Intent
+import android.widget.ImageView
 import android.widget.VideoView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -76,8 +78,8 @@ fun VideoPreviewDialog(
             } else {
                 AndroidView(
                     factory = { ctx ->
-                        android.widget.ImageView(ctx).apply {
-                            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                        ImageView(ctx).apply {
+                            scaleType = ImageView.ScaleType.FIT_CENTER
                             setImageURI(item.uri)
                         }
                     },
@@ -85,7 +87,6 @@ fun VideoPreviewDialog(
                 )
             }
 
-            // Top bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -95,35 +96,34 @@ fun VideoPreviewDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                LiquidGlassSurface(shape = CircleShape, strong = true) {
-                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                        Text(item.displayName, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                LiquidGlassSurface(shape = CircleShape, isMenu = true) {
+                    Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp)) {
+                        Text(item.displayName, color = CamColors.TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                         if (item.width > 0) {
                             val fpsStr = if (item.measuredFps > 1f) " • ${"%.1f".format(item.measuredFps)} fps" else ""
                             val szStr = if (item.sizeBytes > 0) " • ${MediaAnalyzer.formatSizeMb(item.sizeBytes)}" else ""
-                            Text("${item.width}×${item.height}$fpsStr$szStr", color = CamColors.CameraGold, fontSize = 10.sp)
+                            Text("${item.width}×${item.height}$fpsStr$szStr", color = CamColors.CameraGold, fontSize = 10.5.sp)
                         }
                     }
                 }
                 LiquidGlassSurface(
                     shape = CircleShape,
-                    strong = true,
+                    isMenu = true,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(36.dp)
                         .clickable(onClick = onDismiss)
                 ) {
-                    Icon(CamIcons.Close, "Закрыть", tint = Color.White, modifier = Modifier.size(20.dp))
+                    Icon(CamIcons.Close, "Закрыть", tint = CamColors.TextPrimary, modifier = Modifier.size(17.dp))
                 }
             }
 
-            // Bottom action bar
             LiquidGlassSurface(
-                shape = OuterGlassRadius,
-                strong = true,
+                shape = PopoverRadius,
+                isMenu = true,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 18.dp)
+                    .padding(horizontal = 18.dp, vertical = 16.dp)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -159,14 +159,14 @@ fun VideoPreviewDialog(
                     }
                     PreviewAction(
                         icon = CamIcons.Share,
-                        label = "Поделиться",
+                        label = "Отправить",
                         onClick = {
                             val share = Intent(Intent.ACTION_SEND).apply {
                                 type = if (item.isVideo) "video/mp4" else "image/jpeg"
                                 putExtra(Intent.EXTRA_STREAM, item.uri)
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
-                            runCatching { context.startActivity(Intent.createChooser(share, "Поделиться дублем")) }
+                            runCatching { context.startActivity(Intent.createChooser(share, "Поделиться")) }
                         }
                     )
                     PreviewAction(
@@ -194,19 +194,19 @@ fun VideoPreviewDialog(
 
 @Composable
 private fun PreviewAction(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
-    tint: Color = Color.White,
+    tint: Color = CamColors.TextPrimary,
     onClick: () -> Unit
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .clip(InnerGlassRadius)
+            .clip(InnerControlRadius)
             .clickable(onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 4.dp)
     ) {
-        Icon(icon, label, tint = tint, modifier = Modifier.size(22.dp))
+        Icon(icon, label, tint = tint, modifier = Modifier.size(19.dp))
         Text(label, color = tint, fontSize = 10.sp)
     }
 }

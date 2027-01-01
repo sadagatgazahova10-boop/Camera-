@@ -18,7 +18,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -39,67 +38,67 @@ fun PermissionScreen(
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             LiquidGlassSurface(
                 shape = CircleShape,
-                borderColor = CamColors.CameraGold.copy(alpha = 0.55f),
-                modifier = Modifier.size(88.dp)
+                modifier = Modifier.size(72.dp)
             ) {
                 Icon(
                     imageVector = CamIcons.Videocam,
                     contentDescription = null,
                     tint = CamColors.CameraGold,
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(30.dp)
                 )
             }
 
             Text(
                 text = "LipSync Cam 60",
-                color = Color.White,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold
+                color = CamColors.TextPrimary,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.SemiBold
             )
 
             Text(
-                text = "Нужен доступ к камере для съёмки 1080p 60 fps. Микрофон можно не разрешать — приложение умеет писать видео без звука, не прерывая фоновую музыку.",
-                color = CamColors.TextSecondary,
-                fontSize = 14.sp,
+                text = "Доступ к камере нужен для съёмки 1080p 60 fps. Микрофон можно не включать — запись пойдёт без звука, не прерывая фоновую музыку.",
+                color = CamColors.TextInactive,
+                fontSize = 13.5.sp,
                 textAlign = TextAlign.Center,
-                lineHeight = 20.sp
+                lineHeight = 19.sp
             )
 
             Spacer(Modifier.height(6.dp))
 
-            Box(
+            LiquidGlassSurface(
+                shape = CircleShape,
+                tint = CamColors.GlassActivePill,
+                borderColor = CamColors.GlassBorder,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(CircleShape)
-                    .background(CamColors.CameraGold)
+                    .height(48.dp)
                     .clickable(onClick = onRequestPermissions)
-                    .padding(vertical = 15.dp),
-                contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "Разрешить камеру и микрофон",
-                    color = Color(0xFF141100),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
+                    color = CamColors.CameraGold,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium
                 )
             }
 
             LiquidGlassSurface(
                 shape = CircleShape,
+                borderColor = CamColors.GlassBorderSoft,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(44.dp)
                     .clickable(onClick = onRequestCameraOnly)
             ) {
                 Text(
                     text = "Только камера (без звука)",
-                    color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(vertical = 14.dp)
+                    color = CamColors.TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
                 )
             }
         }

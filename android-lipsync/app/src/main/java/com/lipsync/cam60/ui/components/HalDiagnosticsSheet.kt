@@ -9,17 +9,16 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -62,111 +61,123 @@ fun HalDiagnosticsDialog(
                 .navigationBarsPadding()
                 .padding(horizontal = 18.dp, vertical = 12.dp)
         ) {
-            // Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("Диагностика HAL", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text("Диагностика HAL", color = CamColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                     Text(
                         "${Build.MANUFACTURER} ${Build.MODEL} • API ${Build.VERSION.SDK_INT}",
-                        color = CamColors.TextSecondary,
-                        fontSize = 12.sp
+                        color = CamColors.TextInactive,
+                        fontSize = 11.5.sp
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     LiquidGlassSurface(
                         shape = CircleShape,
-                        borderColor = CamColors.CameraGold.copy(alpha = 0.6f),
-                        modifier = Modifier.clickable {
-                            val report = HalInspector.formatShareableReport(state)
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("LipSync HAL Report", report))
-                            Toast.makeText(context, "Отчёт скопирован", Toast.LENGTH_SHORT).show()
-                        }
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clickable {
+                                val report = HalInspector.formatShareableReport(state)
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("LipSync HAL Report", report))
+                                Toast.makeText(context, "Лог скопирован", Toast.LENGTH_SHORT).show()
+                            }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Icon(CamIcons.Copy, null, tint = CamColors.CameraGold, modifier = Modifier.size(15.dp))
-                            Text("Копия", color = CamColors.CameraGold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Icon(CamIcons.Copy, null, tint = CamColors.CameraGold, modifier = Modifier.size(14.dp))
+                            Text("Скопировать", color = CamColors.CameraGold, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
                         }
                     }
 
                     LiquidGlassSurface(
                         shape = CircleShape,
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(34.dp)
                             .clickable(onClick = onDismiss)
                     ) {
-                        Icon(CamIcons.Close, "Закрыть", tint = Color.White, modifier = Modifier.size(18.dp))
+                        Icon(CamIcons.Close, "Закрыть", tint = CamColors.TextPrimary, modifier = Modifier.size(16.dp))
                     }
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
 
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Active runtime card
-                DiagCard(title = "Активный пайплайн") {
-                    DiagLine("Камера / режим", "Device ${state.activeCameraId} • ${state.pipeline.labelRu}")
-                    DiagLine("Цель FPS", "${state.targetFps} fps" + if (state.sessionFallbackTo30) " (fallback → 30)" else "")
-                    DiagLine("hfpsMode (0x80080002)", state.hfpsStatus.labelRu, statusColor(state.hfpsStatus))
-                    DiagLine("autoFPSMode (0x900000a5)", state.autoFpsStatus.labelRu, statusColor(state.autoFpsStatus))
-                    DiagLine("recordState (0x80080000)", state.recordStateStatus.labelRu, statusColor(state.recordStateStatus))
-                    DiagLine("Ответ HAL", state.lastHalMessage, Color.White)
+                DiagCard("Активная сессия") {
+                    DiagLine("Камера / режим", "Device ${state.activeCameraId} • ${state.pipeline.shortLabel}")
+                    DiagLine("Цель FPS", "${state.targetFps} fps" + if (state.sessionFallbackTo30) " → fallback 30" else "")
+                    DiagLine("Профиль A–E", state.activeProfile?.let { "${it.title} • ${it.summary}" } ?: "—", CamColors.CameraGold)
+                    DiagLine("hfpsMode", state.hfpsStatus.labelRu, statusColor(state.hfpsStatus))
+                    DiagLine("autoFPSMode", state.autoFpsStatus.labelRu, statusColor(state.autoFpsStatus))
+                    DiagLine("recordState", state.recordStateStatus.labelRu, statusColor(state.recordStateStatus))
+                    DiagLine("streamVipFlip", state.vipFlipStatus.labelRu, statusColor(state.vipFlipStatus))
+                    DiagLine("Ответ HAL", state.lastHalMessage)
                 }
 
-                // Honest FPS card
                 val m = state.fpsMetrics
-                val fpsColor = if (m.liveFps >= 54f) CamColors.FpsGreen else CamColors.FpsAmber
-                DiagCard(title = "Честный FPS (SENSOR_TIMESTAMP)") {
-                    DiagLine("Текущий (live)", "${"%.1f".format(m.liveFps)} fps", fpsColor)
+                val fpsColor = if (m.liveFps >= 55f) CamColors.FpsGreen else CamColors.FpsAmber
+                DiagCard("SENSOR_TIMESTAMP FPS") {
+                    DiagLine("Текущий", "${"%.1f".format(m.liveFps)} fps", fpsColor)
                     DiagLine("Min / Avg / Max", "${"%.1f".format(m.minFps)} / ${"%.1f".format(m.avgFps)} / ${"%.1f".format(m.maxFps)} fps")
-                    DiagLine("Выборка", "${m.sampleCount} кадров • AE=${m.reportedAeRange}")
-                    DiagLine("GPU / OpenGL", "${state.glRenderer} (${state.glesVersion})")
+                    DiagLine("Кадров / AE", "${m.sampleCount} • ${m.reportedAeRange}")
+                    DiagLine("OpenGL", "${state.glRenderer} (${state.glesVersion})")
                 }
 
-                // Camera devices 0..3
-                state.devices.forEach { d ->
-                    DiagCard(title = "Device ${d.cameraId} — ${d.facing}") {
-                        DiagLine("Hardware level", d.hardwareLevel, if (d.hardwareLevel == "FULL" || d.hardwareLevel == "LEVEL_3") CamColors.FpsGreen else CamColors.FpsAmber)
-                        DiagLine("Вспышка / Per-frame", "${if (d.hasFlash) "Да" else "Нет"} / ${if (d.perFrameControl) "Да" else "Нет"}")
-                        DiagLine("AE FPS ranges", d.aeFpsRanges)
-                        DiagLine(
-                            "Vendor-ключи",
-                            "hfps=${yn(d.hasHfpsModeKey)} • autoFPS=${yn(d.hasAutoFpsKey)} • rec=${yn(d.hasRecordStateKey)}",
-                            if (d.hasHfpsModeKey) CamColors.FpsGreen else CamColors.TextSecondary
-                        )
-                        DiagLine("availableHfpsModes", d.hfpsModes)
-                        DiagLine("availableHfpsMaxRes", d.hfpsMaxResolutions)
-                        DiagLine("availableHfpsEISMaxRes", d.hfpsEisMaxResolutions)
+                DiagCard("История HfpsSessionProbe (adb: LipSync60)") {
+                    if (state.probeHistory.isEmpty()) {
+                        Text("Попыток пока нет", color = CamColors.TextInactive, fontSize = 11.sp)
+                    } else {
+                        state.probeHistory.takeLast(12).forEach { p ->
+                            val c = if (p.succeeded) CamColors.FpsGreen else CamColors.RecordRed
+                            Text(
+                                text = "${if (p.succeeded) "OK" else "ERR"} [${p.profile.title}] ${p.detail}",
+                                color = c,
+                                fontSize = 10.5.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Text(
+                                text = p.keySummary,
+                                color = CamColors.TextInactive,
+                                fontSize = 9.5.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
                     }
                 }
 
-                // Event log
-                DiagCard(title = "Журнал событий Camera2") {
-                    if (state.logs.isEmpty()) {
-                        Text("Пока пусто", color = CamColors.TextSecondary, fontSize = 11.sp)
-                    } else {
-                        state.logs.takeLast(18).forEach { line ->
-                            Text(
-                                text = line,
-                                color = Color(0xFFD0D0D8),
-                                fontSize = 10.sp,
-                                fontFamily = FontFamily.Monospace,
-                                lineHeight = 14.sp
-                            )
-                        }
+                state.devices.forEach { d ->
+                    DiagCard("Device ${d.cameraId} — ${d.facing}") {
+                        DiagLine("Hardware level", d.hardwareLevel, if (d.hardwareLevel == "FULL" || d.hardwareLevel == "LEVEL_3") CamColors.FpsGreen else CamColors.FpsAmber)
+                        DiagLine("Вспышка / Per-frame", "${yn(d.hasFlash)} / ${yn(d.perFrameControl)}")
+                        DiagLine("AE ranges", d.aeFpsRanges)
+                        DiagLine("Vendor", "hfps=${yn(d.hasHfpsModeKey)} auto=${yn(d.hasAutoFpsKey)} rec=${yn(d.hasRecordStateKey)} vip=${yn(d.hasVipFlipKey)}")
+                        DiagLine("hfpsModes", d.hfpsModes)
+                        DiagLine("hfpsMaxRes", d.hfpsMaxResolutions)
+                        DiagLine("hfpsEISMaxRes", d.hfpsEisMaxResolutions)
+                    }
+                }
+
+                DiagCard("События Camera2") {
+                    state.logs.takeLast(20).forEach { line ->
+                        Text(
+                            text = line,
+                            color = Color(0xFFD0D0D8),
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            lineHeight = 14.sp
+                        )
                     }
                 }
             }
@@ -179,32 +190,32 @@ private fun DiagCard(title: String, content: @Composable () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(OuterGlassRadius)
-            .background(Color(0xFF141417))
-            .border(1.dp, CamColors.GlassBorder, OuterGlassRadius)
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .clip(PopoverRadius)
+            .background(Color(0xFF121214))
+            .border(0.5.dp, CamColors.GlassBorder, PopoverRadius)
+            .padding(13.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Text(title, color = CamColors.CameraGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Text(title, color = CamColors.CameraGold, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
         content()
     }
 }
 
 @Composable
-private fun DiagLine(label: String, value: String, valueColor: Color = Color.White) {
+private fun DiagLine(label: String, value: String, valueColor: Color = CamColors.TextPrimary) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.Top
     ) {
-        Text(label, color = CamColors.TextSecondary, fontSize = 11.sp, modifier = Modifier.weight(0.45f))
+        Text(label, color = CamColors.TextInactive, fontSize = 11.sp, modifier = Modifier.weight(0.42f))
         Text(
             text = value,
             color = valueColor,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
             style = TextStyle(fontFeatureSettings = "tnum"),
-            modifier = Modifier.weight(0.55f)
+            modifier = Modifier.weight(0.58f)
         )
     }
 }
@@ -214,7 +225,7 @@ private fun statusColor(status: HalTagStatus): Color = when (status) {
     HalTagStatus.FALLBACK_SCALAR -> CamColors.CameraGold
     HalTagStatus.PARTIAL -> CamColors.FpsAmber
     HalTagStatus.REJECTED -> CamColors.RecordRed
-    HalTagStatus.UNSUPPORTED, HalTagStatus.UNKNOWN -> CamColors.TextSecondary
+    HalTagStatus.UNSUPPORTED, HalTagStatus.UNKNOWN -> CamColors.TextInactive
 }
 
-private fun yn(flag: Boolean) = if (flag) "есть" else "нет"
+private fun yn(flag: Boolean) = if (flag) "да" else "нет"

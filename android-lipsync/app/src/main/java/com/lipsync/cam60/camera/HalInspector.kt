@@ -15,8 +15,8 @@ object HalInspector {
         for (id in ids) {
             val c = runCatching { cameraManager.getCameraCharacteristics(id) }.getOrNull() ?: continue
             val facing = when (c.get(CameraCharacteristics.LENS_FACING)) {
-                CameraCharacteristics.LENS_FACING_FRONT -> "FRONT (фронталка)"
-                CameraCharacteristics.LENS_FACING_BACK -> "BACK (основная)"
+                CameraCharacteristics.LENS_FACING_FRONT -> "FRONT"
+                CameraCharacteristics.LENS_FACING_BACK -> "BACK"
                 CameraCharacteristics.LENS_FACING_EXTERNAL -> "EXTERNAL"
                 else -> "UNKNOWN"
             }
@@ -46,6 +46,7 @@ object HalInspector {
                 it.contains("hfps", ignoreCase = true) ||
                     it.contains("autoFPS", ignoreCase = true) ||
                     it.contains("recordState", ignoreCase = true) ||
+                    it.contains("vipFlip", ignoreCase = true) ||
                     it.contains("aeTargetFpsRange", ignoreCase = true)
             }
 
@@ -59,6 +60,7 @@ object HalInspector {
                 hasHfpsModeKey = VendorKeys.hasRequestKey(c, VendorKeys.KEY_HFPS_MODE),
                 hasAutoFpsKey = VendorKeys.hasRequestKey(c, VendorKeys.KEY_AUTO_FPS_MODE),
                 hasRecordStateKey = VendorKeys.hasRequestKey(c, VendorKeys.KEY_RECORD_STATE),
+                hasVipFlipKey = VendorKeys.hasRequestKey(c, VendorKeys.KEY_STREAM_VIP_FLIP),
                 hfpsModes = VendorKeys.readIntCharacteristic(c, VendorKeys.CHAR_AVAILABLE_HFPS_MODES),
                 hfpsMaxResolutions = VendorKeys.readIntCharacteristic(c, VendorKeys.CHAR_AVAILABLE_HFPS_MAX_RES),
                 hfpsEisMaxResolutions = VendorKeys.readIntCharacteristic(c, VendorKeys.CHAR_AVAILABLE_HFPS_EIS_MAX_RES),
@@ -76,30 +78,38 @@ object HalInspector {
             appendLine("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}), Build: ${Build.DISPLAY}")
             appendLine("ABI: ${Build.SUPPORTED_ABIS.joinToString()}")
             appendLine()
-            appendLine("--- Active Pipeline ---")
+            appendLine("--- Active Session ---")
             appendLine("Camera ID: ${state.activeCameraId}")
             appendLine("Pipeline: ${state.pipeline.name}")
             appendLine("Target FPS: ${state.targetFps}")
+            appendLine("Winning Profile: ${state.activeProfile?.let { "${it.title} (${it.summary})" } ?: "none"}")
             appendLine("hfpsMode: ${state.hfpsStatus.labelRu}")
             appendLine("autoFPSMode: ${state.autoFpsStatus.labelRu}")
             appendLine("recordState: ${state.recordStateStatus.labelRu}")
+            appendLine("streamVipFlip: ${state.vipFlipStatus.labelRu}")
             appendLine("Fallback to 30fps: ${state.sessionFallbackTo30}")
             appendLine("HAL note: ${state.lastHalMessage}")
             appendLine()
             appendLine("--- SENSOR_TIMESTAMP FPS ---")
             appendLine("Live: ${"%.1f".format(state.fpsMetrics.liveFps)} fps")
-            appendLine("Min / Avg / Max: ${"%.1f".format(state.fpsMetrics.minFps)} / ${"%.1f".format(state.fpsMetrics.avgFps)} / ${"%.1f".format(state.fpsMetrics.maxFps)} fps (${state.fpsMetrics.sampleCount} samples)")
+            appendLine("Min/Avg/Max: ${"%.1f".format(state.fpsMetrics.minFps)} / ${"%.1f".format(state.fpsMetrics.avgFps)} / ${"%.1f".format(state.fpsMetrics.maxFps)} fps (${state.fpsMetrics.sampleCount} samples)")
             appendLine("Reported AE Range: ${state.fpsMetrics.reportedAeRange}")
             appendLine()
             appendLine("--- OpenGL ES ---")
             appendLine("Version: ${state.glesVersion}")
             appendLine("Renderer: ${state.glRenderer}")
             appendLine()
+            appendLine("--- HfpsSessionProbe History (${state.probeHistory.size}) ---")
+            for (p in state.probeHistory) {
+                appendLine("${if (p.succeeded) "OK " else "ERR"} [${p.profile.title} ${p.profile.summary}] ${p.detail}")
+                appendLine("    keys: ${p.keySummary}")
+            }
+            appendLine()
             appendLine("--- Cameras (${state.devices.size}) ---")
             for (d in state.devices) {
                 appendLine("Device ${d.cameraId} [${d.facing}] level=${d.hardwareLevel} flash=${d.hasFlash} perFrame=${d.perFrameControl}")
                 appendLine("  AE ranges: ${d.aeFpsRanges}")
-                appendLine("  Keys: hfpsMode=${d.hasHfpsModeKey}, autoFPS=${d.hasAutoFpsKey}, recordState=${d.hasRecordStateKey}")
+                appendLine("  Keys: hfps=${d.hasHfpsModeKey}, autoFPS=${d.hasAutoFpsKey}, rec=${d.hasRecordStateKey}, vipFlip=${d.hasVipFlipKey}")
                 appendLine("  availableHfpsModes: ${d.hfpsModes}")
                 appendLine("  availableHfpsMaxResolutions: ${d.hfpsMaxResolutions}")
                 appendLine("  availableHfpsEISMaxResolutions: ${d.hfpsEisMaxResolutions}")
@@ -110,7 +120,7 @@ object HalInspector {
             if (state.logs.isNotEmpty()) {
                 appendLine()
                 appendLine("--- Event Log ---")
-                state.logs.takeLast(25).forEach { appendLine(it) }
+                state.logs.takeLast(35).forEach { appendLine(it) }
             }
         }
     }

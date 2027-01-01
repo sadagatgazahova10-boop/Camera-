@@ -9,7 +9,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,11 +45,10 @@ import androidx.compose.ui.unit.sp
 import com.lipsync.cam60.ui.theme.CamColors
 import com.lipsync.cam60.ui.theme.ExpressiveSprings
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
-/**
- * Soft glowing perimeter Ring Light for front camera 60 fps lighting (keeps shutter at 1/60s clean).
- */
 @Composable
 fun RingLightOverlay(
     visible: Boolean,
@@ -59,14 +57,14 @@ fun RingLightOverlay(
     modifier: Modifier = Modifier
 ) {
     val alpha by animateFloatAsState(
-        targetValue = if (visible) (0.6f + brightness * 0.4f).coerceIn(0f, 1f) else 0f,
+        targetValue = if (visible) (0.55f + brightness * 0.45f).coerceIn(0f, 1f) else 0f,
         animationSpec = ExpressiveSprings.crisp(),
         label = "ringAlpha"
     )
     if (alpha <= 0.01f) return
 
     val lightColor = lerp(Color(0xFFFFFFFF), Color(0xFFFFDFB0), warmth.coerceIn(0f, 1f))
-    val borderThickness = (18f + brightness * 20f).dp
+    val borderThickness = (14f + brightness * 18f).dp
 
     Box(
         modifier = modifier
@@ -75,9 +73,9 @@ fun RingLightOverlay(
             .border(
                 width = borderThickness,
                 brush = Brush.radialGradient(
-                    colors = listOf(lightColor, lightColor.copy(alpha = 0.92f))
+                    colors = listOf(lightColor, lightColor.copy(alpha = 0.9f))
                 ),
-                shape = RoundedCornerShape(34.dp)
+                shape = RoundedCornerShape(30.dp)
             )
     )
 }
@@ -85,8 +83,8 @@ fun RingLightOverlay(
 @Composable
 fun RuleOfThirdsGrid(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier.fillMaxSize()) {
-        val stroke = 0.75.dp.toPx()
-        val lineColor = Color(0x44FFFFFF)
+        val stroke = 0.5.dp.toPx()
+        val lineColor = Color(0x3DFFFFFF)
         val w = size.width
         val h = size.height
         drawLine(lineColor, Offset(w / 3f, 0f), Offset(w / 3f, h), stroke)
@@ -102,7 +100,7 @@ fun HorizontalLevelGauge(
     modifier: Modifier = Modifier
 ) {
     val isLevel = abs(angleDeg) < 1.2f
-    val color = if (isLevel) CamColors.CameraGold else Color(0xCCFFFFFF)
+    val color = if (isLevel) CamColors.CameraGold else Color(0xBBFFFFFF)
     val smoothAngle by animateFloatAsState(
         targetValue = angleDeg,
         animationSpec = ExpressiveSprings.crisp(),
@@ -111,43 +109,18 @@ fun HorizontalLevelGauge(
 
     Canvas(
         modifier = modifier
-            .width(170.dp)
-            .height(24.dp)
+            .width(160.dp)
+            .height(20.dp)
     ) {
         val cy = size.height / 2f
         val cx = size.width / 2f
-        // Static center guide ticks
-        drawLine(
-            color = Color(0x66FFFFFF),
-            start = Offset(cx - 80f, cy),
-            end = Offset(cx - 46f, cy),
-            strokeWidth = 2f,
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            color = Color(0x66FFFFFF),
-            start = Offset(cx + 46f, cy),
-            end = Offset(cx + 80f, cy),
-            strokeWidth = 2f,
-            cap = StrokeCap.Round
-        )
-        // Dynamic tilted horizon line
+        drawLine(Color(0x55FFFFFF), Offset(cx - 72f, cy), Offset(cx - 42f, cy), 1.5f, StrokeCap.Round)
+        drawLine(Color(0x55FFFFFF), Offset(cx + 42f, cy), Offset(cx + 72f, cy), 1.5f, StrokeCap.Round)
         val rad = Math.toRadians(smoothAngle.toDouble())
-        val dx = (kotlin.math.cos(rad) * 38.0).toFloat()
-        val dy = (kotlin.math.sin(rad) * 38.0).toFloat()
-        drawLine(
-            color = color,
-            start = Offset(cx - dx, cy - dy),
-            end = Offset(cx + dx, cy + dy),
-            strokeWidth = if (isLevel) 3.5f else 2.5f,
-            cap = StrokeCap.Round
-        )
-        drawCircle(
-            color = color,
-            radius = 3f,
-            center = Offset(cx, cy),
-            style = Stroke(width = 1.5f)
-        )
+        val dx = (cos(rad) * 34.0).toFloat()
+        val dy = (sin(rad) * 34.0).toFloat()
+        drawLine(color, Offset(cx - dx, cy - dy), Offset(cx + dx, cy + dy), if (isLevel) 2.5f else 1.8f, StrokeCap.Round)
+        drawCircle(color, radius = 2.5f, center = Offset(cx, cy), style = Stroke(width = 1.2f))
     }
 }
 
@@ -157,54 +130,52 @@ fun FocusReticleOverlay(
     xPx: Float,
     yPx: Float,
     locked: Boolean,
-    exposureNorm: Float, // 0..1
+    exposureNorm: Float,
     onExposureChange: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn() + scaleIn(initialScale = 1.35f, animationSpec = ExpressiveSprings.bouncy()),
+        enter = fadeIn() + scaleIn(initialScale = 1.28f, animationSpec = ExpressiveSprings.bouncy()),
         exit = fadeOut(),
         modifier = modifier
     ) {
-        val placeLeft = xPx > 640f
+        val placeLeft = xPx > 620f
         Row(
             modifier = Modifier.offset {
-                val ox = (xPx - 110f).roundToInt().coerceAtLeast(16)
-                val oy = (yPx - 110f).roundToInt().coerceAtLeast(16)
+                val ox = (xPx - 104f).roundToInt().coerceAtLeast(18)
+                val oy = (yPx - 104f).roundToInt().coerceAtLeast(18)
                 IntOffset(ox, oy)
             },
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (placeLeft) {
                 VerticalExposureControl(exposureNorm = exposureNorm, onExposureChange = onExposureChange)
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    modifier = Modifier
-                        .size(72.dp)
-                        .border(
-                            width = if (locked) 2.dp else 1.5.dp,
-                            color = CamColors.CameraGold,
-                            shape = RoundedCornerShape(10.dp)
-                        ),
-                    contentAlignment = Alignment.TopCenter
-                ) {
-                    if (locked) {
-                        Icon(
-                            imageVector = CamIcons.Lock,
-                            contentDescription = "AE/AF Lock",
-                            tint = CamColors.CameraGold,
-                            modifier = Modifier
-                                .padding(top = 4.dp)
-                                .size(14.dp)
-                        )
-                    }
+            Box(
+                modifier = Modifier
+                    .size(68.dp)
+                    .border(
+                        width = 1.dp,
+                        color = CamColors.CameraGold,
+                        shape = RoundedCornerShape(10.dp)
+                    ),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                if (locked) {
+                    Icon(
+                        imageVector = CamIcons.Lock,
+                        contentDescription = "AE/AF Lock",
+                        tint = CamColors.CameraGold,
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .size(12.dp)
+                    )
                 }
             }
             if (!placeLeft) {
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
                 VerticalExposureControl(exposureNorm = exposureNorm, onExposureChange = onExposureChange)
             }
         }
@@ -219,30 +190,29 @@ private fun VerticalExposureControl(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .height(118.dp)
-            .width(34.dp)
+            .height(110.dp)
+            .width(28.dp)
     ) {
         Icon(
             imageVector = CamIcons.Sun,
             contentDescription = "Экспозиция",
             tint = CamColors.CameraGold,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(14.dp)
         )
         Box(
-            modifier = Modifier
-                .size(width = 34.dp, height = 96.dp),
+            modifier = Modifier.size(width = 28.dp, height = 90.dp),
             contentAlignment = Alignment.Center
         ) {
             Slider(
                 value = exposureNorm,
                 onValueChange = onExposureChange,
                 modifier = Modifier
-                    .width(96.dp)
+                    .width(90.dp)
                     .graphicsLayer { rotationZ = -90f },
                 colors = SliderDefaults.colors(
                     thumbColor = CamColors.CameraGold,
-                    activeTrackColor = CamColors.CameraGold,
-                    inactiveTrackColor = Color(0x55FFFFFF)
+                    activeTrackColor = CamColors.CameraGold.copy(alpha = 0.85f),
+                    inactiveTrackColor = Color(0x44FFFFFF)
                 )
             )
         }
@@ -253,21 +223,21 @@ private fun VerticalExposureControl(
 fun CountdownOverlay(secondsLeft: Int, modifier: Modifier = Modifier) {
     AnimatedVisibility(
         visible = secondsLeft > 0,
-        enter = fadeIn() + scaleIn(initialScale = 1.4f, animationSpec = ExpressiveSprings.bouncy()),
-        exit = fadeOut() + scaleOut(targetScale = 0.7f),
+        enter = fadeIn() + scaleIn(initialScale = 1.35f, animationSpec = ExpressiveSprings.bouncy()),
+        exit = fadeOut() + scaleOut(targetScale = 0.72f),
         modifier = modifier
     ) {
         LiquidGlassSurface(
             shape = CircleShape,
-            strong = true,
-            borderColor = CamColors.CameraGold.copy(alpha = 0.6f),
-            modifier = Modifier.size(136.dp)
+            isMenu = true,
+            borderColor = CamColors.GlassBorder,
+            modifier = Modifier.size(116.dp)
         ) {
             Text(
                 text = secondsLeft.toString(),
-                color = Color.White,
-                fontSize = 68.sp,
-                fontWeight = FontWeight.SemiBold
+                color = CamColors.TextPrimary,
+                fontSize = 58.sp,
+                fontWeight = FontWeight.Light
             )
         }
     }
@@ -287,26 +257,27 @@ fun SavedToastCapsule(
         if (message != null) {
             LiquidGlassSurface(
                 shape = CircleShape,
-                strong = true,
-                borderColor = CamColors.FpsGreen.copy(alpha = 0.45f),
+                isMenu = true,
+                borderColor = CamColors.GlassBorder,
                 modifier = Modifier.padding(horizontal = 20.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
                         imageVector = CamIcons.CheckCircle,
                         contentDescription = null,
                         tint = CamColors.FpsGreen,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                     Text(
                         text = message,
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
+                        color = CamColors.TextPrimary,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
                     )
                 }
             }

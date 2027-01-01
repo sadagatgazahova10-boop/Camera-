@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,7 +42,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -52,7 +55,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lipsync.cam60.camera.MediaAnalyzer
@@ -67,129 +69,195 @@ import com.lipsync.cam60.model.TimerOption
 import com.lipsync.cam60.model.VideoResolution
 import com.lipsync.cam60.ui.theme.CamColors
 import com.lipsync.cam60.ui.theme.ExpressiveSprings
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
+private val TnumStyle = TextStyle(fontFeatureSettings = "tnum", letterSpacing = 0.2.sp)
+
+/**
+ * Clean single-line 36.dp top bar (iOS 26 Camera aesthetic).
+ * Left: compact "1080·60" pill with tiny live fps dot + rounded fps integer (NO yellow border!).
+ * Center: recording pill while recording, EMPTY when idle (or tiny "30 fps • лог" chip on fallback).
+ * Right: three 34.dp circular glass buttons — Mic, Flash, 6-dots menu.
+ */
 @Composable
 fun TopCameraBar(
     state: CameraUiState,
     onQualityClick: () -> Unit,
+    onMicClick: () -> Unit,
     onFlashClick: () -> Unit,
     onMenuClick: () -> Unit,
+    onDiagnosticsClick: () -> Unit,
     onUnlockAeAf: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val liveFps = state.fpsMetrics.liveFps
     val fpsDotColor by animateColorAsState(
         targetValue = when {
-            liveFps >= 54f -> CamColors.FpsGreen
+            liveFps >= 55f -> CamColors.FpsGreen
             liveFps >= 10f -> CamColors.FpsAmber
-            else -> Color(0x88FFFFFF)
+            else -> Color(0x66FFFFFF)
         },
         label = "fpsDot"
     )
+    val fpsInt = liveFps.roundToInt()
+    val hasWarning = !state.isRecording && state.mode != CameraMode.PHOTO &&
+        (state.diagnostics.sessionFallbackTo30 || (state.targetFps >= 55 && state.fpsMetrics.sampleCount >= 20 && liveFps in 10f..40f))
 
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .height(36.dp)
             .padding(horizontal = 18.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Left: Quality pill "1080p • 60" + live FPS dot/readout
+        // Left: compact 32.dp quality pill "1080·60 • 60"
         LiquidGlassSurface(
             shape = CircleShape,
-            borderColor = if (state.showQualityMenu) CamColors.CameraGold.copy(alpha = 0.65f) else CamColors.GlassBorder,
-            modifier = Modifier.clickable(onClick = onQualityClick)
+            borderColor = CamColors.GlassBorder,
+            modifier = Modifier
+                .height(32.dp)
+                .clickable(onClick = onQualityClick)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = if (state.mode == CameraMode.PHOTO) "ФОТО" else "${state.resolution.label} • ${state.targetFps}",
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    style = TextStyle(fontFeatureSettings = "tnum")
+                    text = if (state.mode == CameraMode.PHOTO) "ФОТО" else "${state.resolution.shortLabel}·${state.targetFps}",
+                    color = CamColors.TextPrimary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    style = TnumStyle
                 )
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(fpsDotColor)
-                )
-                if (liveFps > 1f) {
-                    Text(
-                        text = "%.1f".format(liveFps),
-                        color = fpsDotColor,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        style = TextStyle(fontFeatureSettings = "tnum")
+                if (state.mode != CameraMode.PHOTO) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(fpsDotColor)
                     )
-                }
-            }
-        }
-
-        // Center: Recording timer OR quiet status chip
-        AnimatedContent(
-            targetState = state.isRecording,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
-            label = "centerStatus"
-        ) { recording ->
-            if (recording) {
-                LiquidGlassSurface(
-                    shape = CircleShape,
-                    tint = CamColors.RecordRed,
-                    borderColor = Color(0x55FFFFFF),
-                    blurRadiusPx = 0f
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(Color.White)
-                        )
+                    if (fpsInt > 0) {
                         Text(
-                            text = MediaAnalyzer.formatDuration(state.recordingElapsedMs),
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            style = TextStyle(fontFeatureSettings = "tnum")
+                            text = fpsInt.toString(),
+                            color = CamColors.TextPrimary.copy(alpha = 0.85f),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            style = TnumStyle
                         )
                     }
                 }
-            } else {
-                val chipText = when {
-                    state.aeAfLocked -> "AE/AF LOCK"
-                    state.pipeline == RenderPipeline.DIRECT -> "DIRECT"
-                    state.audioMode == AudioMode.MUTE -> "БЕЗ ЗВУКА"
-                    else -> "♪ фон • GL"
+            }
+        }
+
+        // Center: Recording timer OR empty (tiny fallback/lock chip only when needed)
+        AnimatedContent(
+            targetState = Triple(state.isRecording, state.aeAfLocked, hasWarning),
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            label = "centerStatus"
+        ) { (recording, locked, warning) ->
+            when {
+                recording -> {
+                    LiquidGlassSurface(
+                        shape = CircleShape,
+                        tint = CamColors.RecordRed,
+                        borderColor = Color(0x33FFFFFF),
+                        blurRadiusPx = 0f,
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White)
+                            )
+                            Text(
+                                text = MediaAnalyzer.formatDuration(state.recordingElapsedMs),
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                style = TnumStyle
+                            )
+                        }
+                    }
                 }
-                val isGold = state.aeAfLocked
-                LiquidGlassSurface(
-                    shape = CircleShape,
-                    borderColor = if (isGold) CamColors.CameraGold.copy(alpha = 0.7f) else CamColors.GlassBorder,
-                    tint = if (isGold) Color(0x44FFD60A) else CamColors.GlassFill,
-                    modifier = if (state.aeAfLocked) Modifier.clickable(onClick = onUnlockAeAf) else Modifier
-                ) {
-                    Text(
-                        text = chipText,
-                        color = if (isGold) CamColors.CameraGold else CamColors.TextSecondary,
-                        fontSize = 11.sp,
-                        fontWeight = if (isGold) FontWeight.Bold else FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-                    )
+                locked -> {
+                    LiquidGlassSurface(
+                        shape = CircleShape,
+                        tint = CamColors.GlassActivePill,
+                        borderColor = CamColors.GlassBorder,
+                        modifier = Modifier
+                            .height(26.dp)
+                            .clickable(onClick = onUnlockAeAf)
+                    ) {
+                        Text(
+                            text = "AE/AF",
+                            color = CamColors.CameraGold,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 10.dp)
+                        )
+                    }
+                }
+                warning -> {
+                    LiquidGlassSurface(
+                        shape = CircleShape,
+                        tint = CamColors.GlassFill,
+                        borderColor = CamColors.GlassBorderSoft,
+                        modifier = Modifier
+                            .height(26.dp)
+                            .clickable(onClick = onDiagnosticsClick)
+                    ) {
+                        Text(
+                            text = "30 fps • лог",
+                            color = CamColors.FpsAmber,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            style = TnumStyle,
+                            modifier = Modifier.padding(horizontal = 10.dp)
+                        )
+                    }
+                }
+                else -> {
+                    Box(Modifier.size(1.dp))
                 }
             }
         }
 
-        // Right: Flash + iOS 26 6-dot quick menu
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Right: 3 airy 34.dp circular glass buttons — Mic, Flash, 6-dots menu
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val micOn = state.audioMode == AudioMode.MIC_NO_FOCUS && state.hasAudioPermission
+            LiquidGlassSurface(
+                shape = CircleShape,
+                tint = if (micOn) CamColors.GlassFill else Color(0x55221818),
+                borderColor = CamColors.GlassBorder,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clickable(onClick = onMicClick)
+            ) {
+                Icon(
+                    imageVector = if (micOn) CamIcons.Mic else CamIcons.MicOff,
+                    contentDescription = "Микрофон",
+                    tint = if (micOn) CamColors.TextPrimary else CamColors.TextInactive,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
             val flashActive = state.flashMode != FlashMode.OFF
             val flashIcon = when (state.flashMode) {
                 FlashMode.OFF -> CamIcons.FlashOff
@@ -199,30 +267,29 @@ fun TopCameraBar(
             }
             LiquidGlassSurface(
                 shape = CircleShape,
-                tint = if (flashActive) Color(0x55FFD60A) else CamColors.GlassFill,
-                borderColor = if (flashActive) CamColors.CameraGold.copy(alpha = 0.75f) else CamColors.GlassBorder,
+                tint = if (flashActive) CamColors.GlassActivePill else CamColors.GlassFill,
+                borderColor = CamColors.GlassBorder,
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(34.dp)
                     .clickable(onClick = onFlashClick)
             ) {
                 Icon(
                     imageVector = flashIcon,
                     contentDescription = "Вспышка",
-                    tint = if (flashActive) CamColors.CameraGold else Color.White,
-                    modifier = Modifier.size(19.dp)
+                    tint = if (flashActive) CamColors.CameraGold else CamColors.TextPrimary,
+                    modifier = Modifier.size(16.dp)
                 )
             }
 
-            // 6-dots button inspired by iOS 26 Camera menu
             LiquidGlassSurface(
                 shape = CircleShape,
-                tint = if (state.showQuickSettings) Color(0x55FFFFFF) else CamColors.GlassFill,
-                borderColor = if (state.showQuickSettings) Color(0x88FFFFFF) else CamColors.GlassBorder,
+                tint = if (state.showQuickSettings) CamColors.GlassActivePill else CamColors.GlassFill,
+                borderColor = CamColors.GlassBorder,
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(34.dp)
                     .clickable(onClick = onMenuClick)
             ) {
-                SixDotsIcon(tint = Color.White)
+                SixDotsIcon(tint = if (state.showQuickSettings) CamColors.CameraGold else CamColors.TextPrimary)
             }
         }
     }
@@ -230,10 +297,10 @@ fun TopCameraBar(
 
 @Composable
 private fun SixDotsIcon(tint: Color) {
-    Canvas(modifier = Modifier.size(18.dp)) {
-        val r = 2.0.dp.toPx()
-        val gapX = 5.4.dp.toPx()
-        val gapY = 5.0.dp.toPx()
+    Canvas(modifier = Modifier.size(16.dp)) {
+        val r = 1.6.dp.toPx()
+        val gapX = 5.0.dp.toPx()
+        val gapY = 4.6.dp.toPx()
         val cx = size.width / 2f
         val cy = size.height / 2f
         for (row in -1..1) {
@@ -251,87 +318,154 @@ private fun SixDotsIcon(tint: Color) {
     }
 }
 
+/**
+ * Compact 236.dp top-left Liquid Glass popover under "1080·60".
+ * Short crisp segmented labels (1080p | 720p, 60 fps | 30 fps, GL | Direct) — zero truncation!
+ */
 @Composable
 fun QualityPopover(
     visible: Boolean,
     resolution: VideoResolution,
     targetFps: Int,
     liveFps: Float,
+    hfpsLabel: String,
     pipeline: RenderPipeline,
     onSelectResolution: (VideoResolution) -> Unit,
     onSelectFps: (Int) -> Unit,
     onSelectPipeline: (RenderPipeline) -> Unit,
+    onOpenDiagnostics: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn() + slideInVertically(initialOffsetY = { -16 }, animationSpec = ExpressiveSprings.offset()),
-        exit = fadeOut() + slideOutVertically(targetOffsetY = { -16 }),
+        enter = fadeIn() + slideInVertically(initialOffsetY = { -10 }, animationSpec = ExpressiveSprings.offset()),
+        exit = fadeOut() + slideOutVertically(targetOffsetY = { -10 }),
         modifier = modifier
     ) {
         LiquidGlassSurface(
-            shape = OuterGlassRadius,
-            strong = true,
-            modifier = Modifier.padding(horizontal = 18.dp)
+            shape = PopoverRadius,
+            isMenu = true,
+            modifier = Modifier
+                .padding(start = 18.dp)
+                .width(236.dp)
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                SegmentedPair(
+                    left = "1080p",
+                    right = "720p",
+                    leftSelected = resolution == VideoResolution.HD_1080,
+                    onSelectLeft = { onSelectResolution(VideoResolution.HD_1080) },
+                    onSelectRight = { onSelectResolution(VideoResolution.HD_720) }
+                )
+
+                SegmentedPair(
+                    left = "60 fps",
+                    right = "30 fps",
+                    leftSelected = targetFps == 60,
+                    onSelectLeft = { onSelectFps(60) },
+                    onSelectRight = { onSelectFps(30) }
+                )
+
+                SegmentedPair(
+                    left = "GL",
+                    right = "Direct",
+                    leftSelected = pipeline == RenderPipeline.GL,
+                    onSelectLeft = { onSelectPipeline(RenderPipeline.GL) },
+                    onSelectRight = { onSelectPipeline(RenderPipeline.DIRECT) }
+                )
+
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Качество и FPS", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    val color = if (liveFps >= 54f) CamColors.FpsGreen else CamColors.FpsAmber
+                    val fpsColor = if (liveFps >= 55f) CamColors.FpsGreen else CamColors.FpsAmber
                     Text(
-                        text = if (liveFps > 1f) "Факт: ${"%.1f".format(liveFps)} fps" else "SENSOR_TIMESTAMP…",
-                        color = color,
-                        fontSize = 11.sp,
+                        text = if (liveFps > 1f) "Факт: ${"%.1f".format(liveFps)} fps • hfps: $hfpsLabel" else "hfps: $hfpsLabel",
+                        color = if (liveFps > 1f) fpsColor else CamColors.TextInactive,
+                        fontSize = 10.5.sp,
+                        maxLines = 1,
+                        style = TnumStyle
+                    )
+                    Text(
+                        text = "Лог HAL ›",
+                        color = CamColors.TextPrimary.copy(alpha = 0.85f),
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Medium,
-                        style = TextStyle(fontFeatureSettings = "tnum")
+                        maxLines = 1,
+                        modifier = Modifier.clickable(onClick = onOpenDiagnostics)
                     )
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    VideoResolution.entries.forEach { res ->
-                        GlassOptionChip(
-                            text = res.label,
-                            selected = resolution == res,
-                            onClick = { onSelectResolution(res) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    GlassOptionChip(
-                        text = "60 fps",
-                        selected = targetFps == 60,
-                        onClick = { onSelectFps(60) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    GlassOptionChip(
-                        text = "30 fps",
-                        selected = targetFps == 30,
-                        onClick = { onSelectFps(30) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RenderPipeline.entries.forEach { pipe ->
-                        GlassOptionChip(
-                            text = pipe.labelRu,
-                            selected = pipeline == pipe,
-                            onClick = { onSelectPipeline(pipe) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
                 }
             }
         }
     }
 }
 
+@Composable
+private fun SegmentedPair(
+    left: String,
+    right: String,
+    leftSelected: Boolean,
+    onSelectLeft: () -> Unit,
+    onSelectRight: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(32.dp)
+            .clip(CircleShape)
+            .background(Color(0x18FFFFFF))
+            .border(0.5.dp, CamColors.GlassBorderSoft, CircleShape)
+            .padding(2.dp)
+    ) {
+        SegmentCell(left, leftSelected, onSelectLeft, Modifier.weight(1f))
+        SegmentCell(right, !leftSelected, onSelectRight, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun SegmentCell(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bg by animateColorAsState(
+        targetValue = if (selected) CamColors.GlassActivePill else Color.Transparent,
+        animationSpec = ExpressiveSprings.crisp(),
+        label = "segBg"
+    )
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .clip(CircleShape)
+            .background(bg)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            color = if (selected) CamColors.CameraGold else CamColors.TextInactive,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            style = TnumStyle
+        )
+    }
+}
+
+/**
+ * Refined airy Quick Settings panel (zero solid yellow blocks, hairline glass tiles).
+ */
 @Composable
 fun QuickSettingsPanel(
     visible: Boolean,
@@ -342,35 +476,32 @@ fun QuickSettingsPanel(
     onToggleMirror: () -> Unit,
     onToggleGrid: () -> Unit,
     onToggleLevel: () -> Unit,
-    onToggleAudio: () -> Unit,
     onCycleFlash: () -> Unit,
     onRingBrightness: (Float) -> Unit,
     onRingWarmth: (Float) -> Unit,
-    onTogglePipeline: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn() + slideInVertically(initialOffsetY = { -20 }, animationSpec = ExpressiveSprings.offset()),
-        exit = fadeOut() + slideOutVertically(targetOffsetY = { -20 }),
+        enter = fadeIn() + slideInVertically(initialOffsetY = { -12 }, animationSpec = ExpressiveSprings.offset()),
+        exit = fadeOut() + slideOutVertically(targetOffsetY = { -12 }),
         modifier = modifier
     ) {
         LiquidGlassSurface(
-            shape = OuterGlassRadius,
-            strong = true,
+            shape = PopoverRadius,
+            isMenu = true,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp)
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Quick toggles row 1
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     QuickTile(CamIcons.Sparkle, "Фильтры", state.showFilterStrip || state.activeFilter != GlFilter.ORIGINAL, onToggleFilters, Modifier.weight(1f))
                     QuickTile(CamIcons.Flip, "Зеркало", state.mirrorFront, onToggleMirror, Modifier.weight(1f))
@@ -378,103 +509,55 @@ fun QuickSettingsPanel(
                     QuickTile(CamIcons.Level, "Уровень", state.showLevel, onToggleLevel, Modifier.weight(1f))
                 }
 
-                // Quick toggles row 2
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    QuickTile(
-                        if (state.audioMode == AudioMode.MIC_NO_FOCUS) CamIcons.Mic else CamIcons.MicOff,
-                        if (state.audioMode == AudioMode.MIC_NO_FOCUS) "Фон звук" else "Без звука",
-                        state.audioMode == AudioMode.MIC_NO_FOCUS,
-                        onToggleAudio,
-                        Modifier.weight(1f)
-                    )
-                    QuickTile(
-                        CamIcons.RingLight,
-                        state.flashMode.labelRu,
-                        state.flashMode != FlashMode.OFF,
-                        onCycleFlash,
-                        Modifier.weight(1f)
-                    )
-                    QuickTile(
-                        CamIcons.Speed,
-                        state.pipeline.shortLabel,
-                        state.pipeline == RenderPipeline.DIRECT,
-                        onTogglePipeline,
-                        Modifier.weight(1f)
-                    )
-                    QuickTile(
-                        CamIcons.HalDiag,
-                        "HAL лог",
-                        false,
-                        onOpenDiagnostics,
-                        Modifier.weight(1f)
-                    )
+                    QuickTile(CamIcons.RingLight, state.flashMode.labelRu, state.flashMode != FlashMode.OFF, onCycleFlash, Modifier.weight(1f))
+                    QuickTile(CamIcons.HalDiag, "HAL лог", false, onOpenDiagnostics, Modifier.weight(1f))
                 }
 
-                // Timer row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(CamIcons.Timer, null, tint = CamColors.TextSecondary, modifier = Modifier.size(16.dp))
-                    Text("Таймер", color = CamColors.TextSecondary, fontSize = 11.sp, modifier = Modifier.width(56.dp))
+                    Text("Таймер", color = CamColors.TextInactive, fontSize = 11.5.sp, modifier = Modifier.width(64.dp), maxLines = 1)
                     TimerOption.entries.forEach { opt ->
-                        GlassOptionChip(
-                            text = opt.label,
-                            selected = state.timerOption == opt,
-                            onClick = { onTimer(opt) },
-                            modifier = Modifier.weight(1f)
-                        )
+                        GlassOptionChip(opt.label, state.timerOption == opt, { onTimer(opt) }, Modifier.weight(1f))
                     }
                 }
 
-                // Auto-stop row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(CamIcons.AutoStop, null, tint = CamColors.TextSecondary, modifier = Modifier.size(16.dp))
-                    Text("Авто-стоп", color = CamColors.TextSecondary, fontSize = 11.sp, modifier = Modifier.width(56.dp))
+                    Text("Авто-стоп", color = CamColors.TextInactive, fontSize = 11.5.sp, modifier = Modifier.width(64.dp), maxLines = 1)
                     AutoStopOption.entries.forEach { opt ->
-                        GlassOptionChip(
-                            text = opt.label,
-                            selected = state.autoStopOption == opt,
-                            onClick = { onAutoStop(opt) },
-                            modifier = Modifier.weight(1f)
-                        )
+                        GlassOptionChip(opt.label, state.autoStopOption == opt, { onAutoStop(opt) }, Modifier.weight(1f))
                     }
                 }
 
-                // Ring Light fine tuning when Ring mode is active
                 if (state.flashMode == FlashMode.RING || state.flashMode == FlashMode.LED_AND_RING) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Ring Light яркость", color = CamColors.TextSecondary, fontSize = 11.sp)
-                            Text("${(state.ringLightBrightness * 100).toInt()}%", color = CamColors.CameraGold, fontSize = 11.sp)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Подсветка", color = CamColors.TextInactive, fontSize = 11.sp)
+                            Text("${(state.ringLightBrightness * 100).roundToInt()}%", color = CamColors.CameraGold, fontSize = 11.sp, style = TnumStyle)
                         }
                         Slider(
                             value = state.ringLightBrightness,
                             onValueChange = onRingBrightness,
                             valueRange = 0.2f..1f,
                             colors = SliderDefaults.colors(
-                                thumbColor = CamColors.CameraGold,
+                                thumbColor = CamColors.TextPrimary,
                                 activeTrackColor = CamColors.CameraGold,
-                                inactiveTrackColor = Color(0x44FFFFFF)
+                                inactiveTrackColor = Color(0x33FFFFFF)
                             )
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("Тон света (холодный ↔ тёплый)", color = CamColors.TextSecondary, fontSize = 11.sp)
-                            Text("${(state.ringLightWarmth * 100).toInt()}%", color = Color(0xFFFFDFB0), fontSize = 11.sp)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Тон света", color = CamColors.TextInactive, fontSize = 11.sp)
+                            Text(if (state.ringLightWarmth > 0.5f) "Тёплый" else "Нейтральный", color = Color(0xFFFFDFB0), fontSize = 11.sp)
                         }
                         Slider(
                             value = state.ringLightWarmth,
@@ -483,7 +566,7 @@ fun QuickSettingsPanel(
                             colors = SliderDefaults.colors(
                                 thumbColor = Color(0xFFFFDFB0),
                                 activeTrackColor = Color(0xFFFFDFB0),
-                                inactiveTrackColor = Color(0x44FFFFFF)
+                                inactiveTrackColor = Color(0x33FFFFFF)
                             )
                         )
                     }
@@ -503,31 +586,26 @@ private fun QuickTile(
 ) {
     Column(
         modifier = modifier
-            .clip(InnerGlassRadius)
-            .background(if (active) Color(0x44FFD60A) else Color(0x28FFFFFF))
-            .border(
-                width = 1.dp,
-                color = if (active) CamColors.CameraGold.copy(alpha = 0.7f) else Color(0x22FFFFFF),
-                shape = InnerGlassRadius
-            )
+            .clip(InnerControlRadius)
+            .background(if (active) CamColors.GlassActivePill else Color(0x14FFFFFF))
+            .border(0.5.dp, CamColors.GlassBorderSoft, InnerControlRadius)
             .clickable(onClick = onClick)
-            .padding(vertical = 9.dp, horizontal = 4.dp),
+            .padding(vertical = 8.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (active) CamColors.CameraGold else Color.White,
-            modifier = Modifier.size(18.dp)
+            tint = if (active) CamColors.CameraGold else CamColors.TextPrimary,
+            modifier = Modifier.size(16.dp)
         )
         Text(
             text = label,
-            color = if (active) CamColors.CameraGold else Color.White,
-            fontSize = 10.sp,
+            color = if (active) CamColors.CameraGold else CamColors.TextPrimary,
+            fontSize = 10.5.sp,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+            fontWeight = FontWeight.Medium
         )
     }
 }
@@ -541,23 +619,27 @@ private fun GlassOptionChip(
 ) {
     Box(
         modifier = modifier
+            .height(28.dp)
             .clip(CircleShape)
-            .background(if (selected) CamColors.CameraGold else Color(0x26FFFFFF))
-            .clickable(onClick = onClick)
-            .padding(vertical = 7.dp, horizontal = 6.dp),
+            .background(if (selected) CamColors.GlassActivePill else Color(0x14FFFFFF))
+            .border(0.5.dp, if (selected) Color(0x40FFFFFF) else CamColors.GlassBorderSoft, CircleShape)
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
-            color = if (selected) Color(0xFF141100) else Color.White,
+            color = if (selected) CamColors.CameraGold else CamColors.TextInactive,
             fontSize = 11.sp,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            fontWeight = FontWeight.Medium,
+            style = TnumStyle
         )
     }
 }
 
+/**
+ * Slim filter chips with smooth horizontal edge fade (hidden by default!).
+ */
 @Composable
 fun FilterStrip(
     visible: Boolean,
@@ -570,45 +652,46 @@ fun FilterStrip(
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn() + slideInVertically(initialOffsetY = { 24 }, animationSpec = ExpressiveSprings.offset()),
-        exit = fadeOut() + slideOutVertically(targetOffsetY = { 24 }),
+        enter = fadeIn() + slideInVertically(initialOffsetY = { 16 }, animationSpec = ExpressiveSprings.offset()),
+        exit = fadeOut() + slideOutVertically(targetOffsetY = { 16 }),
         modifier = modifier
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (activeFilter != GlFilter.ORIGINAL) {
                 LiquidGlassSurface(
                     shape = CircleShape,
-                    strong = true,
-                    modifier = Modifier.fillMaxWidth()
+                    isMenu = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 2.dp),
+                            .height(34.dp)
+                            .padding(horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = if (isDirectMode) "Нужен GL" else "${(intensity * 100).toInt()}%",
+                            text = if (isDirectMode) "Нужен GL" else "${(intensity * 100).roundToInt()}%",
                             color = if (isDirectMode) CamColors.FpsAmber else CamColors.CameraGold,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.width(56.dp),
-                            style = TextStyle(fontFeatureSettings = "tnum")
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            style = TnumStyle
                         )
                         Slider(
                             value = intensity,
                             onValueChange = onIntensityChange,
                             modifier = Modifier.weight(1f),
                             colors = SliderDefaults.colors(
-                                thumbColor = CamColors.CameraGold,
+                                thumbColor = CamColors.TextPrimary,
                                 activeTrackColor = CamColors.CameraGold,
-                                inactiveTrackColor = Color(0x44FFFFFF)
+                                inactiveTrackColor = Color(0x33FFFFFF)
                             )
                         )
                     }
@@ -616,23 +699,42 @@ fun FilterStrip(
             }
 
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                contentPadding = PaddingValues(horizontal = 22.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                0.0f to Color.Transparent,
+                                0.06f to Color.Black,
+                                0.94f to Color.Black,
+                                1.0f to Color.Transparent
+                            ),
+                            blendMode = BlendMode.DstIn
+                        )
+                    }
             ) {
                 items(GlFilter.entries) { filter ->
                     val selected = filter == activeFilter
                     LiquidGlassSurface(
                         shape = CircleShape,
-                        tint = if (selected) Color(0x55FFD60A) else CamColors.GlassFillStrong,
-                        borderColor = if (selected) CamColors.CameraGold else CamColors.GlassBorder,
-                        modifier = Modifier.clickable { onSelectFilter(filter) }
+                        tint = if (selected) Color(0x30FFFFFF) else CamColors.GlassFill,
+                        borderColor = if (selected) Color(0x55FFFFFF) else CamColors.GlassBorderSoft,
+                        blurRadiusPx = 8f,
+                        modifier = Modifier
+                            .height(30.dp)
+                            .clickable { onSelectFilter(filter) }
                     ) {
                         Text(
                             text = filter.titleRu,
-                            color = if (selected) CamColors.CameraGold else Color.White,
+                            color = if (selected) CamColors.CameraGold else CamColors.TextPrimary,
                             fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 12.dp)
                         )
                     }
                 }
@@ -641,6 +743,9 @@ fun FilterStrip(
     }
 }
 
+/**
+ * Miniature 28.dp zoom capsule ("1x  1.2  1.5  2x").
+ */
 @Composable
 fun ZoomPill(
     zoomRatio: Float,
@@ -653,20 +758,21 @@ fun ZoomPill(
     }
     LiquidGlassSurface(
         shape = CircleShape,
-        modifier = modifier
+        borderColor = CamColors.GlassBorderSoft,
+        modifier = modifier.height(28.dp)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 3.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             presets.forEach { preset ->
-                val isClose = kotlin.math.abs(zoomRatio - preset) < 0.14f
+                val isClose = abs(zoomRatio - preset) < 0.14f
                 Box(
                     modifier = Modifier
-                        .size(width = 36.dp, height = 28.dp)
+                        .size(width = 32.dp, height = 22.dp)
                         .clip(CircleShape)
-                        .background(if (isClose) Color(0x40FFFFFF) else Color.Transparent)
+                        .background(if (isClose) CamColors.GlassActivePill else Color.Transparent)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -674,13 +780,14 @@ fun ZoomPill(
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    val text = if (preset == 1.0f || preset == 2.0f) "${preset.toInt()}x" else "${"%.1f".format(preset)}x"
+                    val text = if (preset == 1.0f || preset == 2.0f) "${preset.toInt()}x" else "${"%.1f".format(preset)}"
                     Text(
                         text = text,
-                        color = if (isClose) CamColors.CameraGold else Color.White,
+                        color = if (isClose) CamColors.CameraGold else CamColors.TextInactive,
                         fontSize = 11.sp,
-                        fontWeight = if (isClose) FontWeight.Bold else FontWeight.Medium,
-                        style = TextStyle(fontFeatureSettings = "tnum")
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        style = TnumStyle
                     )
                 }
             }
@@ -688,6 +795,10 @@ fun ZoomPill(
     }
 }
 
+/**
+ * Classic refined iPhone shutter row:
+ * 44.dp thumbnail | 74.dp shutter (2.5.dp ring, 4.dp gap, 60.dp red core -> 26.dp stop) | 44.dp flip
+ */
 @Composable
 fun ShutterRow(
     state: CameraUiState,
@@ -715,13 +826,13 @@ fun ShutterRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Left: Latest take thumbnail (52.dp, 14.dp radius)
+        // Left: 44.dp thumbnail (12.dp radius, 0.5.dp hairline)
         Box(
             modifier = Modifier
-                .size(52.dp)
+                .size(44.dp)
                 .clip(ThumbnailRadius)
-                .background(Color(0xFF1A1A1E))
-                .border(1.dp, CamColors.GlassBorder, ThumbnailRadius)
+                .background(Color(0xFF141416))
+                .border(0.5.dp, CamColors.GlassBorder, ThumbnailRadius)
                 .clickable(onClick = onThumbnailClick),
             contentAlignment = Alignment.Center
         ) {
@@ -732,41 +843,25 @@ fun ShutterRow(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-                if (state.latestMedia?.isVideo == true) {
-                    Box(
-                        modifier = Modifier
-                            .size(20.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x88000000)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = CamIcons.Play,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(13.dp)
-                        )
-                    }
-                }
             } else {
                 Icon(
                     imageVector = CamIcons.Play,
                     contentDescription = "Нет записей",
-                    tint = Color(0x55FFFFFF),
-                    modifier = Modifier.size(20.dp)
+                    tint = Color(0x44FFFFFF),
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
 
-        // Center: Iconic 80.dp Shutter with auto-stop ring progress + morphing inner shape
+        // Center: 74.dp shutter (2.5.dp outer ring, 4.dp air gap, 60.dp circle -> 26.dp/7.dp square)
         val isPhoto = state.mode == CameraMode.PHOTO
         val innerSize by animateDpAsState(
-            targetValue = if (state.isRecording) 30.dp else 62.dp,
+            targetValue = if (state.isRecording) 26.dp else 60.dp,
             animationSpec = ExpressiveSprings.bouncy(),
             label = "shutterSize"
         )
         val innerCorner by animateDpAsState(
-            targetValue = if (state.isRecording) 8.dp else 31.dp,
+            targetValue = if (state.isRecording) 7.dp else 30.dp,
             animationSpec = ExpressiveSprings.bouncy(),
             label = "shutterCorner"
         )
@@ -778,7 +873,7 @@ fun ShutterRow(
 
         Box(
             modifier = Modifier
-                .size(80.dp)
+                .size(74.dp)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -787,9 +882,9 @@ fun ShutterRow(
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val strokeW = 4.dp.toPx()
+                val strokeW = 2.5.dp.toPx()
                 drawArc(
-                    color = Color.White,
+                    color = Color(0xE6FFFFFF),
                     startAngle = 0f,
                     sweepAngle = 360f,
                     useCenter = false,
@@ -801,7 +896,7 @@ fun ShutterRow(
                         startAngle = -90f,
                         sweepAngle = 360f * progress,
                         useCenter = false,
-                        style = Stroke(width = strokeW + 1.5.dp.toPx(), cap = StrokeCap.Round)
+                        style = Stroke(width = strokeW + 1.dp.toPx(), cap = StrokeCap.Round)
                     )
                 }
             }
@@ -814,19 +909,20 @@ fun ShutterRow(
             )
         }
 
-        // Right: Flip camera (52.dp circle with 3D rotationY)
+        // Right: 44.dp flip button (20.dp thin icon)
         LiquidGlassSurface(
             shape = CircleShape,
+            borderColor = CamColors.GlassBorder,
             modifier = Modifier
-                .size(52.dp)
+                .size(44.dp)
                 .clickable(onClick = onFlipClick)
         ) {
             Icon(
                 imageVector = CamIcons.CameraSwitch,
                 contentDescription = "Переключить камеру",
-                tint = Color.White,
+                tint = CamColors.TextPrimary,
                 modifier = Modifier
-                    .size(24.dp)
+                    .size(20.dp)
                     .graphicsLayer {
                         rotationY = flipRotation
                         cameraDistance = 12f * density
@@ -836,6 +932,9 @@ fun ShutterRow(
     }
 }
 
+/**
+ * Feather-light 32.dp mode switcher strip (pure #FFD60A text + subtle 0x1FFFFFFF oval).
+ */
 @Composable
 fun ModeSwitcherPill(
     activeMode: CameraMode,
@@ -844,23 +943,24 @@ fun ModeSwitcherPill(
 ) {
     LiquidGlassSurface(
         shape = CircleShape,
-        strong = true,
-        modifier = modifier
+        tint = CamColors.GlassFillSubtle,
+        borderColor = CamColors.GlassBorderSoft,
+        modifier = modifier.height(32.dp)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             CameraMode.entries.forEach { mode ->
                 val selected = mode == activeMode
                 val bgColor by animateColorAsState(
-                    targetValue = if (selected) Color(0x33FFD60A) else Color.Transparent,
+                    targetValue = if (selected) CamColors.GlassModePill else Color.Transparent,
                     animationSpec = ExpressiveSprings.crisp(),
                     label = "modeBg"
                 )
                 val textColor by animateColorAsState(
-                    targetValue = if (selected) CamColors.CameraGold else CamColors.TextSecondary,
+                    targetValue = if (selected) CamColors.CameraGold else CamColors.TextInactive,
                     animationSpec = ExpressiveSprings.crisp(),
                     label = "modeText"
                 )
@@ -873,15 +973,16 @@ fun ModeSwitcherPill(
                             indication = null,
                             onClick = { onSelectMode(mode) }
                         )
-                        .padding(horizontal = 13.dp, vertical = 8.dp),
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = mode.titleRu,
                         color = textColor,
                         fontSize = 11.5.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        letterSpacing = 0.4.sp
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.6.sp,
+                        maxLines = 1
                     )
                 }
             }

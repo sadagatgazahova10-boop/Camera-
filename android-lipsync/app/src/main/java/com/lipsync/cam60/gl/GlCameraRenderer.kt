@@ -1,7 +1,6 @@
 package com.lipsync.cam60.gl
 
 import android.graphics.SurfaceTexture
-import android.opengl.EGL14
 import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
@@ -18,9 +17,10 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Dedicated GL thread rendering a Camera2 OES SurfaceTexture to both:
- * 1) Preview window Surface
- * 2) Optional MediaCodec input Surface (for zero-overhead filtered 1080p60 recording!)
+ * Dedicated GL thread rendering a Camera2 landscape OES SurfaceTexture (1920x1080 / 1280x720) to:
+ * 1) Portrait preview Surface (center-crop, zero face stretching)
+ * 2) Optional landscape MediaCodec input Surface (1920x1080 / 1280x720, rotated 90° CCW so
+ *    MediaMuxer.setOrientationHint(90) outputs crisp upright 1080x1920 portrait video).
  */
 class GlCameraRenderer(
     private val onGlInfo: (version: String, renderer: String) -> Unit
@@ -31,8 +31,8 @@ class GlCameraRenderer(
     private var dummySurface: EGLSurface? = null
     private var previewEglSurface: EGLSurface? = null
     private var encoderEglSurface: EGLSurface? = null
-    private var encoderWidth: Int = 1080
-    private var encoderHeight: Int = 1920
+    private var encoderWidth: Int = 1920
+    private var encoderHeight: Int = 1080
     private var encoderFirstTimestampNs: Long = -1L
 
     private var oesTextureId: Int = -1
@@ -45,6 +45,7 @@ class GlCameraRenderer(
     private var uTexMatrixLoc: Int = -1
     private var uCropScaleLoc: Int = -1
     private var uFlipXLoc: Int = -1
+    private var uRotate90CcwLoc: Int = -1
     private var uFilterIdLoc: Int = -1
     private var uIntensityLoc: Int = -1
     private var uTimeLoc: Int = -1
@@ -120,6 +121,7 @@ class GlCameraRenderer(
                 uTexMatrixLoc = GLES20.glGetUniformLocation(programId, "uTexMatrix")
                 uCropScaleLoc = GLES20.glGetUniformLocation(programId, "uCropScale")
                 uFlipXLoc = GLES20.glGetUniformLocation(programId, "uFlipX")
+                uRotate90CcwLoc = GLES20.glGetUniformLocation(programId, "uRotate90Ccw")
                 uFilterIdLoc = GLES20.glGetUniformLocation(programId, "uFilterId")
                 uIntensityLoc = GLES20.glGetUniformLocation(programId, "uIntensity")
                 uTimeLoc = GLES20.glGetUniformLocation(programId, "uTime")
@@ -249,29 +251,25 @@ class GlCameraRenderer(
         val frameTsNs = st.timestamp
         val timeSec = (SystemClock.elapsedRealtime() - startTimeMs) / 1000f
 
-        // 1. Render preview surface
+        // 1. Render upright portrait preview surface (rotate90Ccw = false)
         previewEglSurface?.let { pSurf ->
             core.makeCurrent(pSurf)
             val (pw, ph) = core.querySurfaceSize(pSurf)
             val targetW = if (pw > 0) pw else previewWidth
             val targetH = if (ph > 0) ph else previewHeight
-            drawQuad(targetW, targetH, timeSec)
+            drawQuad(targetW, targetH, timeSec, rotate90Ccw = false)
             core.swapBuffers(pSurf)
         }
 
-        // 2. Render MediaCodec input surface directly from same OES frame
+        // 2. Render strictly landscape MediaCodec surface (1920x1080, rotate90Ccw = true; muxer orientationHint = 90)
         if (isRecording) {
             encoderEglSurface?.let { eSurf ->
                 core.makeCurrent(eSurf)
                 if (encoderFirstTimestampNs < 0L) {
                     encoderFirstTimestampNs = if (frameTsNs > 0L) frameTsNs else System.nanoTime()
                 }
-                val ptsNs = if (frameTsNs >= encoderFirstTimestampNs) {
-                    frameTsNs
-                } else {
-                    System.nanoTime()
-                }
-                drawQuad(encoderWidth, encoderHeight, timeSec)
+                val ptsNs = if (frameTsNs >= encoderFirstTimestampNs) frameTsNs else System.nanoTime()
+                drawQuad(encoderWidth, encoderHeight, timeSec, rotate90Ccw = true)
                 core.setPresentationTime(eSurf, ptsNs)
                 core.swapBuffers(eSurf)
                 onEncodedFrameReady?.invoke()
@@ -279,18 +277,21 @@ class GlCameraRenderer(
         }
     }
 
-    private fun drawQuad(targetWidth: Int, targetHeight: Int, timeSec: Float) {
+    private fun drawQuad(targetWidth: Int, targetHeight: Int, timeSec: Float, rotate90Ccw: Boolean) {
         GLES20.glViewport(0, 0, targetWidth, targetHeight)
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
 
         GLES20.glUseProgram(programId)
 
-        // Compute upright source aspect ratio vs target viewport for clean center-crop
+        // Upright source aspect ratio vs effective upright destination aspect ratio
         val srcW = if (sensorPortraitRotated) streamHeight.toFloat() else streamWidth.toFloat()
         val srcH = if (sensorPortraitRotated) streamWidth.toFloat() else streamHeight.toFloat()
         val srcAspect = (srcW / srcH.coerceAtLeast(1f)).coerceAtLeast(0.1f)
-        val dstAspect = (targetWidth.toFloat() / targetHeight.toFloat().coerceAtLeast(1f)).coerceAtLeast(0.1f)
+
+        val dstW = if (rotate90Ccw) targetHeight.toFloat() else targetWidth.toFloat()
+        val dstH = if (rotate90Ccw) targetWidth.toFloat() else targetHeight.toFloat()
+        val dstAspect = (dstW / dstH.coerceAtLeast(1f)).coerceAtLeast(0.1f)
 
         val cropX: Float
         val cropY: Float
@@ -308,6 +309,7 @@ class GlCameraRenderer(
         GLES20.glUniformMatrix4fv(uTexMatrixLoc, 1, false, stMatrix, 0)
         GLES20.glUniform2f(uCropScaleLoc, cropX, cropY)
         GLES20.glUniform1f(uFlipXLoc, if (shouldFlipX) 1f else 0f)
+        GLES20.glUniform1f(uRotate90CcwLoc, if (rotate90Ccw) 1f else 0f)
         GLES20.glUniform1i(uFilterIdLoc, activeFilterId)
         GLES20.glUniform1f(uIntensityLoc, filterIntensity)
         GLES20.glUniform1f(uTimeLoc, timeSec)

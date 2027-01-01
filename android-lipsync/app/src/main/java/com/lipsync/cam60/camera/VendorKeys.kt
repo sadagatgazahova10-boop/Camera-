@@ -6,23 +6,31 @@ import android.hardware.camera2.CaptureResult
 import android.os.Build
 
 /**
- * Safe wrapper for MediaTek / Transsion vendor tags verified on TECNO Camon 30S Pro (CLA6-RU):
+ * Safe wrapper for MediaTek / Transsion vendor tags from stock com.transsion.camera dump
+ * on TECNO Camon 30S Pro (TECNO-CLA6, Android 16 / API 36, mt6789):
  * - com.mediatek.streamingfeature.hfpsMode (0x80080002, int32[1]) = [1]
  * - com.transsion.autoFPSMode (0x900000a5, int32[1]) = [0]
- * - com.mediatek.streamingfeature.recordState (0x80080000, int32[1]) = [0] preview / [1] recording
+ * - com.mediatek.streamingfeature.recordState (0x80080000, int32[1]) = [0] preview / [1] record
+ * - com.transsion.streamVipFlip (0x90000116, int32[1]) = [0]
  */
 object VendorKeys {
     const val KEY_HFPS_MODE = "com.mediatek.streamingfeature.hfpsMode"
     const val KEY_AUTO_FPS_MODE = "com.transsion.autoFPSMode"
     const val KEY_RECORD_STATE = "com.mediatek.streamingfeature.recordState"
+    const val KEY_STREAM_VIP_FLIP = "com.transsion.streamVipFlip"
 
     const val CHAR_AVAILABLE_HFPS_MODES = "com.mediatek.streamingfeature.availableHfpsModes"
     const val CHAR_AVAILABLE_HFPS_MAX_RES = "com.mediatek.streamingfeature.availableHfpsMaxResolutions"
     const val CHAR_AVAILABLE_HFPS_EIS_MAX_RES = "com.mediatek.streamingfeature.availableHfpsEISMaxResolutions"
 
+    enum class KeyValueType {
+        INT_ARRAY_FIRST,
+        SCALAR_INT_FIRST
+    }
+
     enum class ApplyResult {
         ARRAY_OK,
-        SCALAR_FALLBACK_OK,
+        SCALAR_OK,
         UNSUPPORTED,
         FAILED
     }
@@ -66,47 +74,49 @@ object VendorKeys {
         builder: CaptureRequest.Builder,
         characteristics: CameraCharacteristics,
         keyName: String,
-        value: Int
+        value: Int,
+        preferredType: KeyValueType = KeyValueType.INT_ARRAY_FIRST
     ): KeyWriteReport {
         val availableKey = findRequestKey(characteristics, keyName)
-        if (availableKey == null) {
-            return KeyWriteReport(keyName, ApplyResult.UNSUPPORTED, "Отсутствует в availableRequestKeys")
+            ?: return KeyWriteReport(keyName, ApplyResult.UNSUPPORTED, "Нет в availableRequestKeys")
+
+        val attempts = if (preferredType == KeyValueType.INT_ARRAY_FIRST) {
+            listOf("IntArray", "Int", "RawArray", "RawInt")
+        } else {
+            listOf("Int", "IntArray", "RawInt", "RawArray")
         }
 
-        // First try matching exact declared key if possible via IntArray
-        val arrayAttempt = runCatching {
-            val typedKey = CaptureRequest.Key(keyName, IntArray::class.java)
-            builder.set(typedKey, intArrayOf(value))
-        }
-        if (arrayAttempt.isSuccess) {
-            return KeyWriteReport(keyName, ApplyResult.ARRAY_OK, "int32[1]=[$value]")
+        var lastError = "unknown"
+        for (mode in attempts) {
+            val res = when (mode) {
+                "IntArray" -> runCatching {
+                    val key = CaptureRequest.Key(keyName, IntArray::class.java)
+                    builder.set(key, intArrayOf(value))
+                }
+                "Int" -> runCatching {
+                    val key = CaptureRequest.Key(keyName, Int::class.javaObjectType)
+                    builder.set(key, value)
+                }
+                "RawArray" -> runCatching {
+                    builder.set(availableKey as CaptureRequest.Key<IntArray>, intArrayOf(value))
+                }
+                else -> runCatching {
+                    builder.set(availableKey as CaptureRequest.Key<Int>, value)
+                }
+            }
+            if (res.isSuccess) {
+                return if (mode == "IntArray" || mode == "RawArray") {
+                    KeyWriteReport(keyName, ApplyResult.ARRAY_OK, "$mode=[$value]")
+                } else {
+                    KeyWriteReport(keyName, ApplyResult.SCALAR_OK, "$mode=$value")
+                }
+            } else {
+                val ex = res.exceptionOrNull()
+                lastError = "${ex?.javaClass?.simpleName}: ${ex?.message}"
+            }
         }
 
-        // Fallback to Integer scalar if CameraMetadataNative rejects IntArray type
-        val scalarAttempt = runCatching {
-            val typedKey = CaptureRequest.Key(keyName, Int::class.javaObjectType)
-            builder.set(typedKey, value)
-        }
-        if (scalarAttempt.isSuccess) {
-            return KeyWriteReport(
-                keyName,
-                ApplyResult.SCALAR_FALLBACK_OK,
-                "Integer($value) fallback after ${arrayAttempt.exceptionOrNull()?.javaClass?.simpleName}"
-            )
-        }
-
-        // Final fallback: try raw discovered key directly with intArray or Integer
-        val rawArrayAttempt = runCatching {
-            builder.set(availableKey as CaptureRequest.Key<IntArray>, intArrayOf(value))
-        }
-        if (rawArrayAttempt.isSuccess) {
-            return KeyWriteReport(keyName, ApplyResult.ARRAY_OK, "raw key int32[1]=[$value]")
-        }
-
-        val err = scalarAttempt.exceptionOrNull()?.message
-            ?: arrayAttempt.exceptionOrNull()?.message
-            ?: "unknown"
-        return KeyWriteReport(keyName, ApplyResult.FAILED, err)
+        return KeyWriteReport(keyName, ApplyResult.FAILED, lastError)
     }
 
     fun readIntCharacteristic(characteristics: CameraCharacteristics, name: String): String {

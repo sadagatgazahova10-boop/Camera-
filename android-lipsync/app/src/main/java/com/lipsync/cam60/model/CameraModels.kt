@@ -11,13 +11,13 @@ enum class CameraMode(val titleRu: String) {
 }
 
 enum class RenderPipeline(val labelRu: String, val shortLabel: String) {
-    GL("GL-шейдеры", "GL"),
-    DIRECT("Direct (без шейдеров)", "DIRECT")
+    GL("GL", "GL"),
+    DIRECT("Direct", "Direct")
 }
 
-enum class VideoResolution(val label: String, val portraitWidth: Int, val portraitHeight: Int) {
-    HD_1080("1080p", 1080, 1920),
-    HD_720("720p", 720, 1280);
+enum class VideoResolution(val label: String, val shortLabel: String, val portraitWidth: Int, val portraitHeight: Int) {
+    HD_1080("1080p", "1080", 1080, 1920),
+    HD_720("720p", "720", 720, 1280);
 
     fun landscapeSize(): Size = Size(portraitHeight, portraitWidth)
     fun portraitSize(): Size = Size(portraitWidth, portraitHeight)
@@ -25,21 +25,21 @@ enum class VideoResolution(val label: String, val portraitWidth: Int, val portra
 
 enum class TimerOption(val seconds: Int, val label: String) {
     OFF(0, "Выкл"),
-    S3(3, "3 с"),
-    S5(5, "5 с"),
-    S10(10, "10 с")
+    S3(3, "3с"),
+    S5(5, "5с"),
+    S10(10, "10с")
 }
 
 enum class AutoStopOption(val seconds: Int, val label: String) {
     UNLIMITED(0, "∞"),
-    S15(15, "15 с"),
-    S30(30, "30 с"),
-    S60(60, "60 с")
+    S15(15, "15с"),
+    S30(30, "30с"),
+    S60(60, "60с")
 }
 
-enum class AudioMode(val labelRu: String, val shortLabel: String) {
-    MIC_NO_FOCUS("Микрофон (фон не глушить)", "♪ фон"),
-    MUTE("Без звука", "Без звука")
+enum class AudioMode(val labelRu: String) {
+    MIC_NO_FOCUS("Микрофон (фон)"),
+    MUTE("Без звука")
 }
 
 enum class FlashMode(val labelRu: String) {
@@ -57,18 +57,34 @@ enum class GlFilter(val id: Int, val titleRu: String) {
     NOIR(4, "Noir"),
     FILM_GRAIN(5, "Film Grain"),
     VIVID_POP(6, "Vivid Pop"),
-    SOFT_BEAUTY(7, "Soft Beauty"),
+    SOFT_BEAUTY(7, "Beauty"),
     VIGNETTE(8, "Vignette")
 }
 
-enum class HalTagStatus(val labelRu: String) {
-    UNKNOWN("Ожидание"),
-    ACCEPTED("Принято HAL"),
-    FALLBACK_SCALAR("Принято (scalar)"),
-    PARTIAL("Частично / 30 fps"),
-    REJECTED("Отклонено HAL"),
-    UNSUPPORTED("Нет ключа")
+enum class HalTagStatus(val labelRu: String, val shortLabel: String) {
+    UNKNOWN("Ожидание", "…"),
+    ACCEPTED("Принято HAL", "OK"),
+    FALLBACK_SCALAR("Принято (Int)", "INT"),
+    PARTIAL("Ограничено 30", "30"),
+    REJECTED("Отклонено HAL", "ERR"),
+    UNSUPPORTED("Нет ключа", "N/A")
 }
+
+enum class HfpsProfileId(val title: String, val summary: String) {
+    A_INT_ARRAY_2STREAM("A", "IntArray • 2 потока"),
+    B_STOCK_3STREAM_VIPFLIP("B", "Сток • 3 потока + VipFlip"),
+    C_SCALAR_INT_2STREAM("C", "Scalar Int • 2 потока"),
+    D_SINGLE_PREVIEW_60("D", "1 поток превью"),
+    E_FALLBACK_30("E", "Fallback 30 fps")
+}
+
+data class ProbeAttemptRecord(
+    val profile: HfpsProfileId,
+    val succeeded: Boolean,
+    val detail: String,
+    val keySummary: String,
+    val timestampMs: Long = System.currentTimeMillis()
+)
 
 data class FpsMetrics(
     val liveFps: Float = 0f,
@@ -89,6 +105,7 @@ data class CameraDeviceReport(
     val hasHfpsModeKey: Boolean,
     val hasAutoFpsKey: Boolean,
     val hasRecordStateKey: Boolean,
+    val hasVipFlipKey: Boolean,
     val hfpsModes: String,
     val hfpsMaxResolutions: String,
     val hfpsEisMaxResolutions: String,
@@ -100,11 +117,14 @@ data class HalDiagnosticState(
     val activeCameraId: String = "1",
     val pipeline: RenderPipeline = RenderPipeline.GL,
     val targetFps: Int = 60,
+    val activeProfile: HfpsProfileId? = null,
     val hfpsStatus: HalTagStatus = HalTagStatus.UNKNOWN,
     val autoFpsStatus: HalTagStatus = HalTagStatus.UNKNOWN,
     val recordStateStatus: HalTagStatus = HalTagStatus.UNKNOWN,
+    val vipFlipStatus: HalTagStatus = HalTagStatus.UNKNOWN,
     val sessionFallbackTo30: Boolean = false,
     val lastHalMessage: String = "Инициализация…",
+    val probeHistory: List<ProbeAttemptRecord> = emptyList(),
     val fpsMetrics: FpsMetrics = FpsMetrics(),
     val glesVersion: String = "—",
     val glRenderer: String = "—",
@@ -140,9 +160,9 @@ data class CameraUiState(
     val flashMode: FlashMode = FlashMode.OFF,
     val hasCameraFlash: Boolean = true,
     val ringLightBrightness: Float = 0.85f,
-    val ringLightWarmth: Float = 0.25f, // 0 = cool white, 1 = warm
+    val ringLightWarmth: Float = 0.25f,
     val mirrorFront: Boolean = true,
-    val showGrid: Boolean = true,
+    val showGrid: Boolean = false,
     val showLevel: Boolean = false,
     val levelAngleDeg: Float = 0f,
     val timerOption: TimerOption = TimerOption.OFF,
@@ -172,6 +192,5 @@ data class CameraUiState(
     val errorBanner: String? = null,
     val fpsMetrics: FpsMetrics = FpsMetrics(),
     val diagnostics: HalDiagnosticState = HalDiagnosticState(),
-    val cameraReady: Boolean = false,
-    val previewAspectRatio: Float = 9f / 16f
+    val cameraReady: Boolean = false
 )
