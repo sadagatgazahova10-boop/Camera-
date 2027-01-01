@@ -84,8 +84,8 @@ object VendorKeys {
 
         // Fallback to Integer scalar if CameraMetadataNative rejects IntArray type
         val scalarAttempt = runCatching {
-            val typedKey = CaptureRequest.Key(keyName, Integer::class.java)
-            builder.set(typedKey, Integer.valueOf(value))
+            val typedKey = CaptureRequest.Key(keyName, Int::class.javaObjectType)
+            builder.set(typedKey, value)
         }
         if (scalarAttempt.isSuccess) {
             return KeyWriteReport(
