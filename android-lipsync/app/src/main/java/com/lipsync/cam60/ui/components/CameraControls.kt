@@ -983,6 +983,7 @@ private fun IconOptionButton(
             .clickable(onClick = onClick)
     ) {
         Row(
+            modifier = Modifier.padding(horizontal = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -994,7 +995,7 @@ private fun IconOptionButton(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,
-                overflow = TextOverflow.Clip,
+                overflow = TextOverflow.Ellipsis,
                 style = TnumStyle
             )
         }
@@ -1024,8 +1025,9 @@ private fun GridOptionButton(
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             softWrap = false,
-            overflow = TextOverflow.Clip,
-            style = TnumStyle
+            overflow = TextOverflow.Ellipsis,
+            style = TnumStyle,
+            modifier = Modifier.padding(horizontal = 6.dp)
         )
     }
 }

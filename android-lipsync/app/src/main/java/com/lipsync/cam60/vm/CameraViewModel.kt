@@ -447,7 +447,14 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setResolution(res: VideoResolution) {
         if (_state.value.isRecording) return
-        _state.update { it.copy(resolution = res) }
+        _state.update { s ->
+            val leavingSlowMo = s.mode == CameraMode.SLOWMO_120 && res != VideoResolution.HD_720
+            s.copy(
+                resolution = res,
+                mode = if (leavingSlowMo) CameraMode.VIDEO else s.mode,
+                targetFps = if (leavingSlowMo) 60 else s.targetFps
+            )
+        }
         val s = _state.value
         engine.updateVideoConfig(
             res,
@@ -462,7 +469,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setTargetFps(fps: Int) {
         if (_state.value.isRecording) return
-        _state.update { it.copy(targetFps = fps) }
+        _state.update { s ->
+            val leavingSlowMo = s.mode == CameraMode.SLOWMO_120 && fps < 100
+            s.copy(
+                targetFps = fps,
+                mode = if (leavingSlowMo) CameraMode.VIDEO else s.mode
+            )
+        }
         val s = _state.value
         engine.updateVideoConfig(
             s.resolution,

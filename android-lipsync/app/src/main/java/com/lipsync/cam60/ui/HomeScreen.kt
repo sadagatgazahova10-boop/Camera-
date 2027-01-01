@@ -128,7 +128,7 @@ fun HomeScreen(
             .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = CamMetrics.ScreenPadding, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // 1. Minimal Header (52.dp)
         Row(
@@ -180,7 +180,7 @@ fun HomeScreen(
             borderColor = CamColors.PanelBorder,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(112.dp)
+                .height(108.dp)
                 .clickable(onClick = viewModel::openLipSync)
         ) {
             Row(
@@ -435,7 +435,8 @@ fun HomeScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 24.dp)
+                        .navigationBarsPadding()
+                        .padding(bottom = 16.dp)
                         .clickable(enabled = false) {}
                 ) {
                     AudioMusicPanel(
@@ -510,18 +511,19 @@ private fun MinimalModeCard(
         backgroundColor = CamColors.PanelFill,
         borderColor = CamColors.PanelBorder,
         modifier = modifier
-            .height(96.dp)
+            .height(92.dp)
             .clickable(onClick = onClick)
     ) {
         Column(
+            modifier = Modifier.padding(horizontal = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = title,
                 tint = CamColors.TextPrimary,
-                modifier = Modifier.size(26.dp)
+                modifier = Modifier.size(25.dp)
             )
             Text(
                 text = title,
@@ -529,7 +531,8 @@ private fun MinimalModeCard(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
-                softWrap = false
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = value,
@@ -537,6 +540,7 @@ private fun MinimalModeCard(
                 fontSize = 11.sp,
                 maxLines = 1,
                 softWrap = false,
+                overflow = TextOverflow.Ellipsis,
                 style = HomeTnum
             )
         }

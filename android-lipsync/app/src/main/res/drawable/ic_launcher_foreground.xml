@@ -1,66 +1,59 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Outer Liquid Glass ring -->
-    <path
-        android:fillColor="#18FFFFFF"
-        android:pathData="M54,26 A28,28 0 1,1 53.99,26 Z"
-        android:strokeWidth="2.6">
-        <aapt:attr name="android:strokeColor">
-            <gradient
-                android:endX="82"
-                android:endY="82"
-                android:startX="26"
-                android:startY="26"
-                android:type="linear">
-                <item android:color="#FFFFFFFF" android:offset="0.0" />
-                <item android:color="#66FFFFFF" android:offset="0.48" />
-                <item android:color="#FFFFD60A" android:offset="1.0" />
-            </gradient>
-        </aapt:attr>
-    </path>
-
-    <!-- Shutter iris ring -->
+    <!-- Minimalist Leica/Halide-inspired white aperture mark inside safe zone (center 54,54) -->
+    <!-- Outer crisp white shutter ring -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M54,34 A20,20 0 1,1 53.99,34 Z"
-        android:strokeColor="#38FFFFFF"
+        android:pathData="M54,30 A24,24 0 1,1 53.99,30 Z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="3.2" />
+
+    <!-- Subtle inner optical ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,38.5 A15.5,15.5 0 1,1 53.99,38.5 Z"
+        android:strokeColor="#99FFFFFF"
         android:strokeWidth="1.2" />
 
-    <!-- Stylized lens core with crimson/gold sheen -->
-    <path android:pathData="M54,40 A14,14 0 1,1 53.99,40 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient
-                android:endX="68"
-                android:endY="68"
-                android:startX="40"
-                android:startY="40"
-                android:type="linear">
-                <item android:color="#FFFF453A" android:offset="0.0" />
-                <item android:color="#FFFF2D55" android:offset="0.55" />
-                <item android:color="#FFFFD60A" android:offset="1.0" />
-            </gradient>
-        </aapt:attr>
-    </path>
-
-    <!-- Inner specular crescent highlight -->
+    <!-- Solid pure white shutter core -->
     <path
-        android:fillColor="#55FFFFFF"
-        android:pathData="M46,45 C49,42 56,41.5 60,44 C56,43.5 50,44.5 47,48 C45.5,49.5 45,47 46,45 Z" />
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,44.5 A9.5,9.5 0 1,1 53.99,44.5 Z" />
 
-    <!-- Center tiny aperture glint -->
+    <!-- 4 precision cardinal lens tick marks -->
     <path
-        android:fillColor="#E6FFFFFF"
-        android:pathData="M49.5,48.5 A2.2,2.2 0 1,1 49.49,48.5 Z" />
+        android:fillColor="#00000000"
+        android:pathData="M54,23.5 L54,26.8"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.0" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,81.2 L54,84.5"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.0" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M23.5,54 L26.8,54"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.0" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M81.2,54 L84.5,54"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.0" />
 
-    <!-- Top-right "60" spark dot -->
+    <!-- Tiny subtle aperture dot glint in black inside core -->
     <path
-        android:fillColor="#FFFFD60A"
-        android:pathData="M73,32 A3.2,3.2 0 1,1 72.99,32 Z" />
+        android:fillColor="#FF0B0B0D"
+        android:pathData="M57.5,50.5 A2.2,2.2 0 1,1 57.49,50.5 Z" />
 
 </vector>

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">LipSync Cam 60</string>
-    <string name="media_listener_label">LipSync Cam 60 — управление плеером</string>
+    <string name="app_name">Cam 60</string>
+    <string name="media_listener_label">Cam 60 — плеер</string>
 </resources>

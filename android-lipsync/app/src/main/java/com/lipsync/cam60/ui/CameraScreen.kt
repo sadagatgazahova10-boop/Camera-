@@ -339,7 +339,7 @@ fun CameraScreen(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp)
+                .padding(horizontal = CamMetrics.ScreenPadding)
                 .clip(CamShapes.Preview)
                 .clipToBounds()
                 .background(CamColors.PureBlack),
@@ -700,13 +700,14 @@ fun CameraScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = CamMetrics.ScreenPadding, vertical = 20.dp)
+                        .navigationBarsPadding()
+                        .padding(horizontal = CamMetrics.ScreenPadding, vertical = 16.dp)
                         .clip(CamShapes.Hero)
                         .background(CamColors.PanelElevated)
                         .border(CamMetrics.Hairline, CamColors.PanelBorder, CamShapes.Hero)
                         .clickable(enabled = false) {}
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         QuickIconCell(Icons.Rounded.AutoFixOff, "3DNR", cfg.nr3dOff, viewModel::toggleQuick3dnr, Modifier.weight(1f))
@@ -741,7 +742,8 @@ fun CameraScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 24.dp)
+                        .navigationBarsPadding()
+                        .padding(bottom = 16.dp)
                         .clickable(enabled = false) {}
                 ) {
                     QualityPanel(
@@ -777,7 +779,8 @@ fun CameraScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 24.dp)
+                        .navigationBarsPadding()
+                        .padding(bottom = 16.dp)
                         .clickable(enabled = false) {}
                 ) {
                     AudioMusicPanel(
@@ -978,6 +981,7 @@ private fun MinimalModeTab(
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
             softWrap = false,
+            overflow = TextOverflow.Ellipsis,
             style = CamTnum
         )
         Box(
@@ -999,7 +1003,7 @@ private fun TopIconCircle(
 ) {
     Box(
         modifier = Modifier
-            .size(38.dp)
+            .size(36.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
@@ -1008,7 +1012,7 @@ private fun TopIconCircle(
             imageVector = icon,
             contentDescription = contentDesc,
             tint = tint,
-            modifier = Modifier.size(21.dp)
+            modifier = Modifier.size(20.dp)
         )
     }
 }
@@ -1049,10 +1053,11 @@ private fun QuickIconCell(
         backgroundColor = if (active) CamColors.PanelActive else CamColors.PanelFill,
         borderColor = CamColors.PanelBorder,
         modifier = modifier
-            .height(60.dp)
+            .height(62.dp)
             .clickable(onClick = onClick)
     ) {
         Column(
+            modifier = Modifier.padding(horizontal = 3.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -1069,6 +1074,7 @@ private fun QuickIconCell(
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,
+                overflow = TextOverflow.Ellipsis,
                 style = CamTnum
             )
         }

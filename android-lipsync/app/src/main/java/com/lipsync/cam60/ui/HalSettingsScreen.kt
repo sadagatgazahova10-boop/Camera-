@@ -81,12 +81,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -925,6 +927,7 @@ private fun SettingsSwitchRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            modifier = Modifier.scale(0.84f),
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.Black,
                 checkedTrackColor = CamColors.CameraGold,
@@ -944,58 +947,126 @@ private fun <T> SettingsSegmentedRow(
     selected: T,
     onSelect: (T) -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = CamColors.TextSecondary,
-            modifier = Modifier.size(20.dp)
-        )
-        Text(
-            text = title,
-            color = CamColors.TextPrimary,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
+    if (options.size <= 2) {
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(CamColors.AmoledBlack)
-                .border(CamMetrics.Hairline, CamColors.PanelBorder, RoundedCornerShape(10.dp))
-                .padding(2.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                .fillMaxWidth()
+                .height(52.dp)
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            options.forEach { (value, label) ->
-                val active = value == selected
-                Box(
-                    modifier = Modifier
-                        .height(30.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (active) CamColors.PanelActive else Color.Transparent)
-                        .clickable { onSelect(value) }
-                        .padding(horizontal = if (options.size >= 4) 8.dp else 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = label,
-                        color = if (active) CamColors.CameraGold else CamColors.TextSecondary,
-                        fontSize = 11.5.sp,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                        maxLines = 1,
-                        softWrap = false,
-                        style = SettingsTnum
-                    )
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = CamColors.TextSecondary,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = title,
+                color = CamColors.TextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(CamColors.AmoledBlack)
+                    .border(CamMetrics.Hairline, CamColors.PanelBorder, RoundedCornerShape(10.dp))
+                    .padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                options.forEach { (value, label) ->
+                    val active = value == selected
+                    Box(
+                        modifier = Modifier
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (active) CamColors.PanelActive else Color.Transparent)
+                            .clickable { onSelect(value) }
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (active) CamColors.CameraGold else CamColors.TextSecondary,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            style = SettingsTnum
+                        )
+                    }
+                }
+            }
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = CamColors.TextSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = title,
+                    color = CamColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 32.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(CamColors.AmoledBlack)
+                    .border(CamMetrics.Hairline, CamColors.PanelBorder, RoundedCornerShape(10.dp))
+                    .padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                options.forEach { (value, label) ->
+                    val active = value == selected
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (active) CamColors.PanelActive else Color.Transparent)
+                            .clickable { onSelect(value) }
+                            .padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (active) CamColors.CameraGold else CamColors.TextSecondary,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            style = SettingsTnum
+                        )
+                    }
                 }
             }
         }
@@ -1088,7 +1159,10 @@ private fun DiagHexRow(label: String, value: String, ok: Boolean) {
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             softWrap = false,
-            style = SettingsTnum
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
+            style = SettingsTnum,
+            modifier = Modifier.weight(0.42f)
         )
     }
 }

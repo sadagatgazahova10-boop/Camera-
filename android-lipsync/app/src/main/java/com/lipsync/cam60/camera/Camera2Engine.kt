@@ -83,6 +83,9 @@ class Camera2Engine(
     private var previewViewSurface: Surface? = null
     private var previewViewWidth: Int = 1080
     private var previewViewHeight: Int = 1920
+    private var isProbing: Boolean = false
+    private var lastSurfaceWidth: Int = 0
+    private var lastSurfaceHeight: Int = 0
 
     private val glRenderer = GlCameraRenderer { ver, ren ->
         glVersionText = ver
@@ -155,14 +158,21 @@ class Camera2Engine(
     }
 
     fun setPreviewSurface(surface: Surface?, width: Int, height: Int) {
+        val surfaceChanged = surface !== previewViewSurface || width != lastSurfaceWidth || height != lastSurfaceHeight
         previewViewSurface = surface
         previewViewWidth = width.coerceAtLeast(1)
         previewViewHeight = height.coerceAtLeast(1)
+        lastSurfaceWidth = width
+        lastSurfaceHeight = height
         if (pipeline == RenderPipeline.GL) {
             glRenderer.setPreviewSurface(surface, width, height)
         }
-        if (surface != null && cameraDevice != null && captureSession == null) {
-            cameraHandler?.post { startProbeSequence() }
+        if (surface != null && surfaceChanged && cameraDevice != null && captureSession == null && !isProbing) {
+            cameraHandler?.post {
+                if (cameraDevice != null && captureSession == null && !isProbing) {
+                    startProbeSequence()
+                }
+            }
         }
     }
 
@@ -322,6 +332,7 @@ class Camera2Engine(
         )
 
         val gen = ++sessionGeneration
+        isProbing = true
         addLog("Запуск HfpsSessionProbe (${plan.joinToString("→") { it.id.title }}) ${streamSize.width}×${streamSize.height} ${pipeline.shortLabel}")
         tryNextProfile(plan, index = 0, gen = gen, streamSize = streamSize)
     }
@@ -333,12 +344,25 @@ class Camera2Engine(
         streamSize: Size
     ) {
         if (gen != sessionGeneration) return
-        val device = cameraDevice ?: return
-        val chars = currentCharacteristics ?: return
-        val handler = cameraHandler ?: return
-        val executor = cameraExecutor ?: return
+        val device = cameraDevice ?: run {
+            isProbing = false
+            return
+        }
+        val chars = currentCharacteristics ?: run {
+            isProbing = false
+            return
+        }
+        val handler = cameraHandler ?: run {
+            isProbing = false
+            return
+        }
+        val executor = cameraExecutor ?: run {
+            isProbing = false
+            return
+        }
 
         if (index >= plan.size) {
+            isProbing = false
             lastHalMessage = "Все профили A–E отклонены HAL"
             addLog(lastHalMessage, isError = true)
             emitHalState()
@@ -370,6 +394,7 @@ class Camera2Engine(
         } else {
             val pSurf = previewViewSurface
             if (pSurf == null || !pSurf.isValid) {
+                isProbing = false
                 return
             }
             allOutputSurfaces += pSurf
@@ -457,6 +482,7 @@ class Camera2Engine(
                         runCatching { session.close() }
                         return
                     }
+                    isProbing = false
                     captureSession = session
                     sessionFallbackTo30 = spec.id == HfpsProfileId.E_FALLBACK_30 && targetFps >= 55 && !photoModeActive
                     if (spec.targetFps >= 55) {
@@ -506,6 +532,7 @@ class Camera2Engine(
         runCatching {
             device.createCaptureSession(sessionConfig)
         }.onFailure { t ->
+            if (gen != sessionGeneration) return@onFailure
             HfpsSessionProbe.recordAttempt(
                 probeHistory,
                 spec.id,
@@ -558,19 +585,17 @@ class Camera2Engine(
         updateDiagnostics: Boolean,
         isSessionParams: Boolean
     ): String {
-        val wants120 = slowMo120Active && !photoModeActive
+        val availableRanges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+        val has120AeRange = availableRanges?.any { it.lower == 120 && it.upper == 120 } == true
+        // SMVR 120 fps is strictly 720p-only and only when HAL advertises [120, 120] AE range.
+        val wants120 = slowMo120Active && !photoModeActive && resolution == VideoResolution.HD_720 && targetFps >= 100 && has120AeRange
         val wants60 = !wants120 && spec.targetFps >= 55 && !photoModeActive
         val fpsRange = when {
-            wants120 -> {
-                val available = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
-                available?.firstOrNull { it.lower == 120 && it.upper == 120 }
-                    ?: Range(120, 120)
-            }
+            wants120 -> Range(120, 120)
             wants60 -> Range(60, 60)
             else -> {
-                val available = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
-                available?.firstOrNull { it.lower == 30 && it.upper == 30 }
-                    ?: available?.maxByOrNull { it.upper }
+                availableRanges?.firstOrNull { it.lower == 30 && it.upper == 30 }
+                    ?: availableRanges?.maxByOrNull { it.upper }
                     ?: Range(30, 30)
             }
         }
@@ -757,7 +782,8 @@ class Camera2Engine(
         onSilenceDetected: () -> Unit = {}
     ): Boolean {
         if (isRecordingState) return false
-        val effectiveFps = if (sessionFallbackTo30) 30 else targetFps
+        val sessionFpsCap = if ((activeProfile?.targetFps ?: 60) >= 100) 120 else 60
+        val effectiveFps = if (sessionFallbackTo30) 30 else targetFps.coerceAtMost(sessionFpsCap)
         val encW = activeStreamSize.width
         val encH = activeStreamSize.height
         val bitrate = when {
@@ -923,17 +949,19 @@ class Camera2Engine(
         isLipSyncMode: Boolean = lipSyncModeActive,
         isSlowMo120: Boolean = slowMo120Active
     ) {
+        val effectiveFps = if (isSlowMo120 && newResolution == VideoResolution.HD_720) 120 else if (newFps >= 100) 60 else newFps
+        val effectiveSlowMo = isSlowMo120 && newResolution == VideoResolution.HD_720 && effectiveFps >= 100
         val changed = newResolution != resolution ||
-            newFps != targetFps ||
+            effectiveFps != targetFps ||
             newPipeline != pipeline ||
             isPhotoMode != photoModeActive ||
-            isSlowMo120 != slowMo120Active
+            effectiveSlowMo != slowMo120Active
         resolution = newResolution
-        targetFps = newFps
+        targetFps = effectiveFps
         pipeline = newPipeline
         photoModeActive = isPhotoMode
         lipSyncModeActive = isLipSyncMode
-        slowMo120Active = isSlowMo120
+        slowMo120Active = effectiveSlowMo
         if (changed && !isRecordingState && cameraDevice != null) {
             cameraHandler?.post { startProbeSequence() }
             emitHalState()
@@ -1186,6 +1214,7 @@ class Camera2Engine(
     }
 
     private fun closeCameraInternal(releaseGl: Boolean) {
+        isProbing = false
         onReadyChanged(false)
         closeSessionAndProbeReaders()
         runCatching { cameraDevice?.close() }
