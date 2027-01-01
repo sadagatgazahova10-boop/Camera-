@@ -1,0 +1,2 @@
+-keep class com.lipsync.cam60.camera.** { *; }
+-keep class com.lipsync.cam60.gl.** { *; }
