@@ -42,19 +42,24 @@ import com.lipsync.cam60.model.CameraDeviceReport
 import com.lipsync.cam60.model.Cla6HalConfig
 import com.lipsync.cam60.model.FpsMetrics
 import com.lipsync.cam60.model.GlFilter
+import com.lipsync.cam60.model.GpuEnhanceConfig
 import com.lipsync.cam60.model.HalDiagnosticState
 import com.lipsync.cam60.model.HalTagStatus
 import com.lipsync.cam60.model.HfpsProfileId
 import com.lipsync.cam60.model.IspTelemetry
+import com.lipsync.cam60.model.PhotoComputeMode
 import com.lipsync.cam60.model.ProPhotoConfig
 import com.lipsync.cam60.model.ProWbPreset
 import com.lipsync.cam60.model.ProbeAttemptRecord
 import com.lipsync.cam60.model.RenderPipeline
 import com.lipsync.cam60.model.VideoResolution
+import com.lipsync.cam60.model.VulkanDeviceInfo
+import com.lipsync.cam60.vulkan.VulkanBridge
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -105,10 +110,12 @@ class Camera2Engine(
 
     private var jpegReader: ImageReader? = null
     private var rawReader: ImageReader? = null
+    private var burstYuvReader: ImageReader? = null
     private var probePrivateReader: ImageReader? = null
     private var probeYuvReader: ImageReader? = null
     private val videoRecorder = MediaCodecVideoRecorder(context)
     private var directEncoderSurface: Surface? = null
+    private val photoWorker = Executors.newSingleThreadExecutor()
 
     private val fpsMeter = FpsMeter()
     private var lastFpsEmitMs = 0L
@@ -130,6 +137,8 @@ class Camera2Engine(
     private var lipSyncModeActive: Boolean = true
     private var slowMo120Active: Boolean = false
     private var halConfig: Cla6HalConfig = Cla6HalConfig()
+    private var gpuConfig: GpuEnhanceConfig = GpuEnhanceConfig()
+    private var vulkanInfo: VulkanDeviceInfo = VulkanDeviceInfo()
     private var proPhotoConfig: ProPhotoConfig = ProPhotoConfig()
     private var currentProCaps: CameraCapabilitiesPro = CameraCapabilitiesPro()
     private var lastAutoIso: Int = 200
@@ -138,6 +147,12 @@ class Camera2Engine(
     private var pendingRawImage: android.media.Image? = null
     private var pendingPhotoDngSaved: Boolean = false
     private var pendingPhotoCallback: ((uri: Uri?, width: Int, height: Int, sizeBytes: Long, dngSaved: Boolean, error: String?) -> Unit)? = null
+    private val burstFrames = mutableListOf<ByteArray>()
+    private var burstTargetCount: Int = 0
+    private var burstFrameWidth: Int = 0
+    private var burstFrameHeight: Int = 0
+    private var burstActive: Boolean = false
+    private var burstConfigSnapshot: GpuEnhanceConfig = GpuEnhanceConfig()
     private var activeVendorStatus: Map<String, String> = emptyMap()
     private var activeReqKeyNames: Set<String> = emptySet()
     private var activeSesKeyNames: Set<String> = emptySet()
@@ -162,6 +177,9 @@ class Camera2Engine(
 
     private var activeRepeatingBuilder: CaptureRequest.Builder? = null
 
+    private fun usesGlPipeline(): Boolean =
+        pipeline == RenderPipeline.GL || pipeline == RenderPipeline.VULKAN
+
     fun startThreadAndInspect() {
         if (cameraThread == null) {
             val thread = HandlerThread("LipSyncCamera2").apply { start() }
@@ -171,6 +189,8 @@ class Camera2Engine(
             cameraExecutor = Executor { runnable -> handler.post(runnable) }
         }
         cachedReports = HalInspector.inspectAllCameras(cameraManager)
+        vulkanInfo = VulkanBridge.init()
+        addLog("Vulkan: ok=${vulkanInfo.available} gpu=${vulkanInfo.deviceName} api=${vulkanInfo.apiVersion} fp16=${vulkanInfo.supportsFp16} ahb=${vulkanInfo.supportsAhbZeroCopy}")
         addLog("Камер: ${cachedReports.size} (${cachedReports.joinToString { "ID${it.cameraId}:${it.hardwareLevel}" }})")
         emitHalState()
     }
@@ -182,7 +202,7 @@ class Camera2Engine(
         previewViewHeight = height.coerceAtLeast(1)
         lastSurfaceWidth = width
         lastSurfaceHeight = height
-        if (pipeline == RenderPipeline.GL) {
+        if (usesGlPipeline()) {
             glRenderer.setPreviewSurface(surface, width, height)
         }
         if (surface != null && surfaceChanged && cameraDevice != null && captureSession == null && !isProbing) {
@@ -383,6 +403,18 @@ class Camera2Engine(
         }.getOrNull()
     }
 
+    private fun chooseBurstYuvSize(chars: CameraCharacteristics, mode: PhotoComputeMode): Size? {
+        val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return null
+        val sizes = runCatching { map.getOutputSizes(ImageFormat.YUV_420_888)?.toList() }.getOrNull().orEmpty()
+        if (sizes.isEmpty()) return null
+        val maxW = if (mode == PhotoComputeMode.SUPER_RES_2X) 1920 else 2560
+        return sizes
+            .filter { it.width >= it.height && it.width in 1024..maxW }
+            .maxByOrNull { it.width * it.height }
+            ?: sizes.filter { it.width >= it.height && it.width <= 3264 }.maxByOrNull { it.width * it.height }
+            ?: sizes.firstOrNull()
+    }
+
     private fun startProbeSequence() {
         val chars = currentCharacteristics ?: return
         val streamSize = chooseLandscapeStreamSize(chars, resolution)
@@ -441,6 +473,13 @@ class Camera2Engine(
                 startProbeSequence()
                 return
             }
+            if (photoModeActive && burstYuvReader != null) {
+                addLog("YUV burst поток отклонён HAL — переключение на обычный JPEG", isError = true)
+                gpuConfig = gpuConfig.copy(photoComputeMode = PhotoComputeMode.SINGLE)
+                onError("Мульти-кадр недоступен на этой камере — сохраню 1 кадр")
+                startProbeSequence()
+                return
+            }
             isProbing = false
             lastHalMessage = "Все профили A–E отклонены HAL"
             addLog(lastHalMessage, isError = true)
@@ -458,7 +497,7 @@ class Camera2Engine(
         val repeatingTargets = mutableListOf<Surface>()
 
         // 1. Primary preview stream (strictly landscape 1920x1080 or 1280x720)
-        if (pipeline == RenderPipeline.GL) {
+        if (usesGlPipeline()) {
             val oesSurface = glRenderer.initialize(streamSize.width, streamSize.height)
             previewViewSurface?.let { glRenderer.setPreviewSurface(it, previewViewWidth, previewViewHeight) }
             if (oesSurface == null) {
@@ -469,6 +508,7 @@ class Camera2Engine(
             allOutputSurfaces += oesSurface
             repeatingTargets += oesSurface
             glRenderer.updateFilter(activeFilter, filterIntensity)
+            glRenderer.updateGpuEnhance(gpuConfig, VulkanBridge.buildLutData(gpuConfig.lutPreset))
             updateGlMirrorState()
         } else {
             val pSurf = previewViewSurface
@@ -480,7 +520,7 @@ class Camera2Engine(
             repeatingTargets += pSurf
         }
 
-        // 2. Video encoder or Photo JPEG (+ optional RAW_SENSOR) stream
+        // 2. Video encoder or Photo JPEG (+ optional RAW_SENSOR / YUV Burst) stream
         if (photoModeActive) {
             val jSize = chooseJpegSize(chars)
             jpegReader = ImageReader.newInstance(jSize.width, jSize.height, ImageFormat.JPEG, 2).apply {
@@ -489,6 +529,18 @@ class Camera2Engine(
                 }, handler)
             }
             allOutputSurfaces += jpegReader!!.surface
+
+            if (gpuConfig.photoComputeMode != PhotoComputeMode.SINGLE) {
+                chooseBurstYuvSize(chars, gpuConfig.photoComputeMode)?.let { ySize ->
+                    burstYuvReader = ImageReader.newInstance(ySize.width, ySize.height, ImageFormat.YUV_420_888, 6).apply {
+                        setOnImageAvailableListener({ reader ->
+                            reader.acquireNextImage()?.let { handleCapturedBurstYuv(it) }
+                        }, handler)
+                    }
+                    allOutputSurfaces += burstYuvReader!!.surface
+                    addLog("Burst YUV поток: ${ySize.width}×${ySize.height} (${gpuConfig.photoComputeMode.shortLabel})")
+                }
+            }
 
             if (proPhotoConfig.rawDngEnabled && currentProCaps.supportsRaw) {
                 chooseRawSize(chars)?.let { rSize ->
@@ -646,7 +698,7 @@ class Camera2Engine(
         val builder = runCatching { device.createCaptureRequest(template) }.getOrNull() ?: return
 
         targets.forEach { s ->
-            if (s.isValid && s !== jpegReader?.surface && s !== rawReader?.surface) {
+            if (s.isValid && s !== jpegReader?.surface && s !== rawReader?.surface && s !== burstYuvReader?.surface) {
                 builder.addTarget(s)
             }
         }
@@ -889,8 +941,8 @@ class Camera2Engine(
         }
 
         return try {
-            if (pipeline == RenderPipeline.GL) {
-                // GL renders upright portrait rotated 90° CCW into strictly landscape 1920x1080 MediaCodec;
+            if (usesGlPipeline()) {
+                // GL/Vulkan renders upright portrait rotated 90° CCW into strictly landscape 1920x1080 MediaCodec;
                 // orientationHint = 90 restores crisp upright 1080x1920 in every player / Instagram / Snapchat!
                 val encSurface = videoRecorder.start(
                     width = encW,
@@ -907,7 +959,7 @@ class Camera2Engine(
                 glRenderer.attachEncoderSurface(encSurface, encW, encH) {}
                 isRecordingState = true
                 updateRecordStateVendorTag(1)
-                addLog("Старт GL ${encW}×${encH}@${effectiveFps}fps (hint=90°), ${audioMode.shortLabel}, sync=${syncOffsetMs}мс")
+                addLog("Старт ${pipeline.shortLabel} ${encW}×${encH}@${effectiveFps}fps (hint=90°), ${audioMode.shortLabel}, sync=${syncOffsetMs}мс")
                 true
             } else {
                 val orientationHint = sensorOrientation % 360
@@ -943,7 +995,7 @@ class Camera2Engine(
         if (!isRecordingState) return null
         isRecordingState = false
 
-        if (pipeline == RenderPipeline.GL) {
+        if (usesGlPipeline()) {
             updateRecordStateVendorTag(0)
             glRenderer.detachEncoderSurface()
         } else {
@@ -1097,6 +1149,12 @@ class Camera2Engine(
         pendingPhotoDngSaved = false
         pendingRawImage?.close()
         pendingRawImage = null
+        val yuvReader = burstYuvReader
+        val computeMode = gpuConfig.photoComputeMode
+        if (computeMode != PhotoComputeMode.SINGLE && yuvReader != null) {
+            takeBurstPhoto(session, device, yuvReader, chars, computeMode)
+            return
+        }
         val wantRaw = proPhotoConfig.rawDngEnabled && currentProCaps.supportsRaw && rawReader != null
 
         cameraHandler?.post {
@@ -1230,15 +1288,170 @@ class Camera2Engine(
         }
     }
 
+    private fun takeBurstPhoto(
+        session: CameraCaptureSession,
+        device: CameraDevice,
+        yuvReader: ImageReader,
+        chars: CameraCharacteristics,
+        mode: PhotoComputeMode
+    ) {
+        val count = mode.burstCount.coerceIn(2, 4)
+        burstConfigSnapshot = gpuConfig
+        synchronized(burstFrames) {
+            burstFrames.clear()
+            burstTargetCount = count
+            burstFrameWidth = 0
+            burstFrameHeight = 0
+            burstActive = true
+        }
+        cameraHandler?.post {
+            runCatching {
+                val expRange = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE) ?: Range(-6, 6)
+                val evBrackets = when (mode) {
+                    PhotoComputeMode.HDR_BURST -> listOf(
+                        (-2).coerceIn(expRange.lower, expRange.upper),
+                        0.coerceIn(expRange.lower, expRange.upper),
+                        1.coerceIn(expRange.lower, expRange.upper)
+                    )
+                    else -> List(count) { exposureIndex }
+                }
+
+                val requests = evBrackets.map { evIdx ->
+                    device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                        addTarget(yuvReader.surface)
+                        set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                        if (mode == PhotoComputeMode.HDR_BURST) {
+                            set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                            set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, evIdx)
+                            set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
+                            set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                        } else {
+                            applyManualProControls(this, chars, isStillCapture = true)
+                        }
+                        runCatching {
+                            val nrModes = chars.get(CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES)
+                            val desiredNr = CaptureRequest.NOISE_REDUCTION_MODE_OFF
+                            if (nrModes?.contains(desiredNr) == true) {
+                                set(CaptureRequest.NOISE_REDUCTION_MODE, desiredNr)
+                            }
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            runCatching { set(CaptureRequest.CONTROL_ZOOM_RATIO, zoomRatio) }
+                        }
+                        Cla6VendorKeys.applyConfig(
+                            builder = this,
+                            chars = chars,
+                            cameraId = currentCameraId,
+                            config = halConfig,
+                            isFront = isFront,
+                            isLipSyncMode = false,
+                            isSlowMo120 = false,
+                            isPhotoMode = true,
+                            isSessionParams = false
+                        )
+                    }.build()
+                }
+                addLog("Захват серии ${mode.shortLabel} (${requests.size} кадров)")
+                session.captureBurst(requests, null, cameraHandler)
+            }.onFailure { t ->
+                synchronized(burstFrames) {
+                    burstActive = false
+                    burstFrames.clear()
+                }
+                addLog("Burst err: ${t.message}", isError = true)
+                pendingPhotoCallback?.invoke(null, 0, 0, 0L, false, t.message)
+                pendingPhotoCallback = null
+            }
+        }
+    }
+
+    private fun handleCapturedBurstYuv(image: android.media.Image) {
+        val rot = sensorOrientation % 360
+        val converted = try {
+            MultiFramePhotoProcessor.yuvImageToRgba(image, rot)
+        } finally {
+            image.close()
+        } ?: return
+
+        var readyFrames: List<ByteArray>? = null
+        var fw = 0
+        var fh = 0
+        var cfgSnap = gpuConfig
+        synchronized(burstFrames) {
+            if (!burstActive) return
+            if (burstFrameWidth == 0) {
+                burstFrameWidth = converted.second
+                burstFrameHeight = converted.third
+            }
+            if (converted.second == burstFrameWidth && converted.third == burstFrameHeight) {
+                burstFrames.add(converted.first)
+            }
+            if (burstFrames.size >= burstTargetCount) {
+                readyFrames = burstFrames.toList()
+                fw = burstFrameWidth
+                fh = burstFrameHeight
+                cfgSnap = burstConfigSnapshot
+                burstFrames.clear()
+                burstActive = false
+            }
+        }
+
+        val frames = readyFrames ?: return
+        val cb = pendingPhotoCallback
+        pendingPhotoCallback = null
+        photoWorker.execute {
+            val res = MultiFramePhotoProcessor.processBurstAndSave(context, frames, fw, fh, cfgSnap)
+            if (res.uri != null) {
+                addLog("Сохранено ${cfgSnap.photoComputeMode.shortLabel}: ${res.width}×${res.height}")
+            } else {
+                addLog("Burst save err: ${res.error}", isError = true)
+            }
+            cb?.invoke(res.uri, res.width, res.height, res.sizeBytes, false, res.error)
+        }
+    }
+
     private fun handleCapturedJpeg(image: android.media.Image) {
         val cb = pendingPhotoCallback
         pendingPhotoCallback = null
         val imgW = image.width
         val imgH = image.height
+        val dngFlag = pendingPhotoDngSaved
+        val cfgSnap = gpuConfig
         try {
             val buffer = image.planes[0].buffer
             val bytes = ByteArray(buffer.remaining())
             buffer.get(bytes)
+
+            if (cfgSnap.hasPhotoGpuPost && VulkanBridge.isLibraryLoaded()) {
+                photoWorker.execute {
+                    val processed = MultiFramePhotoProcessor.processSingleJpegBytes(bytes, cfgSnap)
+                    if (processed != null) {
+                        val res = MultiFramePhotoProcessor.saveRgbaAsJpeg(
+                            context, processed.first, processed.second, processed.third, "CAM60_GPU"
+                        )
+                        cb?.invoke(res.uri, res.width, res.height, res.sizeBytes, dngFlag, res.error)
+                    } else {
+                        saveRawJpegBytes(bytes, imgW, imgH, dngFlag, cb)
+                    }
+                }
+            } else {
+                saveRawJpegBytes(bytes, imgW, imgH, dngFlag, cb)
+            }
+        } catch (t: Throwable) {
+            cb?.invoke(null, 0, 0, 0L, false, t.message)
+        } finally {
+            image.close()
+        }
+    }
+
+    private fun saveRawJpegBytes(
+        bytes: ByteArray,
+        imgW: Int,
+        imgH: Int,
+        dngFlag: Boolean,
+        cb: ((uri: Uri?, width: Int, height: Int, sizeBytes: Long, dngSaved: Boolean, error: String?) -> Unit)?
+    ) {
+        runCatching {
             val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val prefix = if (halConfig.remosaic50MpEnabled && imgW >= 6000) "CAM60_50MP" else "CAM60_IMG"
             val name = "${prefix}_$timeStamp.jpg"
@@ -1255,14 +1468,12 @@ class Camera2Engine(
                 values.clear()
                 values.put(MediaStore.Images.Media.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
-                cb?.invoke(uri, imgW, imgH, bytes.size.toLong(), pendingPhotoDngSaved, null)
+                cb?.invoke(uri, imgW, imgH, bytes.size.toLong(), dngFlag, null)
             } else {
                 cb?.invoke(null, 0, 0, 0L, false, "Не удалось сохранить фото")
             }
-        } catch (t: Throwable) {
+        }.onFailure { t ->
             cb?.invoke(null, 0, 0, 0L, false, t.message)
-        } finally {
-            image.close()
         }
     }
 
@@ -1337,6 +1548,25 @@ class Camera2Engine(
             }
             emitHalState()
         }
+    }
+
+    fun updateGpuConfig(newConfig: GpuEnhanceConfig) {
+        val oldMode = gpuConfig.photoComputeMode
+        val oldLut = gpuConfig.lutPreset
+        gpuConfig = newConfig
+        val lutData = if (oldLut != newConfig.lutPreset || newConfig.lutPreset != com.lipsync.cam60.model.GpuLutPreset.NONE) {
+            VulkanBridge.buildLutData(newConfig.lutPreset)
+        } else {
+            null
+        }
+        glRenderer.updateGpuEnhance(newConfig, lutData)
+        if (photoModeActive && oldMode != newConfig.photoComputeMode && !isRecordingState && cameraDevice != null) {
+            cameraHandler?.post { startProbeSequence() }
+        }
+    }
+
+    fun updateGyroEis(offsetX: Float, offsetY: Float, rollRad: Float) {
+        glRenderer.updateGyroEis(offsetX, offsetY, rollRad)
     }
 
     fun setFilter(filter: GlFilter, intensity: Float) {
@@ -1500,6 +1730,7 @@ class Camera2Engine(
             fpsMetrics = fpsMeter.snapshot(),
             glesVersion = glVersionText,
             glRenderer = glRendererText,
+            vulkanInfo = vulkanInfo,
             logs = synchronized(eventLogs) { eventLogs.toList() },
             activeVendorKeysStatus = activeVendorStatus,
             availableRequestKeyNames = activeReqKeyNames,
@@ -1556,6 +1787,12 @@ class Camera2Engine(
         jpegReader = null
         runCatching { rawReader?.close() }
         rawReader = null
+        runCatching { burstYuvReader?.close() }
+        burstYuvReader = null
+        synchronized(burstFrames) {
+            burstActive = false
+            burstFrames.clear()
+        }
         runCatching { pendingRawImage?.close() }
         pendingRawImage = null
     }

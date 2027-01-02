@@ -24,7 +24,10 @@ import com.lipsync.cam60.model.CameraUiState
 import com.lipsync.cam60.model.Cla6HalConfig
 import com.lipsync.cam60.model.FlashMode
 import com.lipsync.cam60.model.GlFilter
+import com.lipsync.cam60.model.GpuEnhanceConfig
+import com.lipsync.cam60.model.GpuLutPreset
 import com.lipsync.cam60.model.MediaItem
+import com.lipsync.cam60.model.PhotoComputeMode
 import com.lipsync.cam60.model.PreviewCropMode
 import com.lipsync.cam60.model.ProControlTab
 import com.lipsync.cam60.model.ProPhotoConfig
@@ -34,7 +37,9 @@ import com.lipsync.cam60.model.SavedToast
 import com.lipsync.cam60.model.TimerOption
 import com.lipsync.cam60.model.VideoResolution
 import com.lipsync.cam60.music.MusicSyncManager
+import com.lipsync.cam60.sensors.GyroEisSensor
 import com.lipsync.cam60.sensors.LevelSensor
+import com.lipsync.cam60.vulkan.GpuEnhancePrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -48,7 +53,10 @@ import kotlinx.coroutines.withContext
 class CameraViewModel(application: Application) : AndroidViewModel(application) {
 
     private val initialHalConfig = Cla6HalPrefs.load(application.applicationContext)
-    private val _state = MutableStateFlow(CameraUiState(halConfig = initialHalConfig))
+    private val initialGpuConfig = GpuEnhancePrefs.load(application.applicationContext)
+    private val _state = MutableStateFlow(
+        CameraUiState(halConfig = initialHalConfig, gpuConfig = initialGpuConfig)
+    )
     val state: StateFlow<CameraUiState> = _state.asStateFlow()
 
     private val musicSync = MusicSyncManager(application.applicationContext)
@@ -65,7 +73,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             _state.update { it.copy(fpsDropWarning = warn) }
         },
         onHalUpdate = { diag ->
-            _state.update { it.copy(diagnostics = diag) }
+            _state.update { it.copy(diagnostics = diag, vulkanInfo = diag.vulkanInfo) }
         },
         onCameraCapabilities = { hasFlash, maxZoom, expMin, expMax, expStep ->
             _state.update {
@@ -101,6 +109,10 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(levelAngleDeg = angle) }
     }
 
+    private val gyroEisSensor = GyroEisSensor(application.applicationContext) { ox, oy, roll ->
+        engine.updateGyroEis(ox, oy, roll)
+    }
+
     private var timerJob: Job? = null
     private var recordingTickerJob: Job? = null
     private var toastJob: Job? = null
@@ -108,6 +120,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         engine.updateHalConfig(initialHalConfig)
+        engine.updateGpuConfig(initialGpuConfig)
         engine.startThreadAndInspect()
         refreshRecentMedia()
 
@@ -252,6 +265,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             stopRecordingInternal()
         }
         levelSensor.stop()
+        gyroEisSensor.stop()
         engine.pauseAndClose()
         _state.update {
             it.copy(
@@ -272,6 +286,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
         if (!s.hasCameraPermission) return
         val isPhoto = s.mode == CameraMode.PHOTO || s.mode == CameraMode.PRO_PHOTO
         engine.updateHalConfig(s.halConfig)
+        engine.updateGpuConfig(s.gpuConfig)
         engine.updateProPhotoConfig(s.proPhoto)
         engine.updateVideoConfig(
             newResolution = s.resolution,
@@ -281,7 +296,45 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             isLipSyncMode = s.mode == CameraMode.LIPSYNC,
             isSlowMo120 = s.mode == CameraMode.SLOWMO_120
         )
+        if (s.gpuConfig.gyroEis && !isPhoto) gyroEisSensor.start() else gyroEisSensor.stop()
         engine.openCamera(s.isFrontCamera)
+    }
+
+    // ---- GPU / Vulkan Enhancement Controls ----
+
+    fun updateGpuConfig(transform: (GpuEnhanceConfig) -> GpuEnhanceConfig) {
+        val next = transform(_state.value.gpuConfig)
+        GpuEnhancePrefs.save(getApplication(), next)
+        _state.update { it.copy(gpuConfig = next) }
+        engine.updateGpuConfig(next)
+        val s = _state.value
+        val isPhoto = s.mode == CameraMode.PHOTO || s.mode == CameraMode.PRO_PHOTO
+        if (next.gyroEis && s.currentScreen == AppScreen.CAMERA && !isPhoto) {
+            gyroEisSensor.start()
+        } else {
+            gyroEisSensor.stop()
+        }
+        hapticTick()
+    }
+
+    fun setCasSharpness(value: Float) = updateGpuConfig { it.copy(casSharpness = value.coerceIn(0f, 1f)) }
+    fun setTemporalDenoise(value: Float) = updateGpuConfig { it.copy(temporalDenoise = value.coerceIn(0f, 1f)) }
+    fun setShadowLift(value: Float) = updateGpuConfig { it.copy(shadowLift = value.coerceIn(0f, 1f)) }
+    fun setBilateralDenoise(value: Float) = updateGpuConfig { it.copy(bilateralDenoise = value.coerceIn(0f, 1f)) }
+    fun toggleDebanding() = updateGpuConfig { it.copy(debanding = !it.debanding) }
+    fun toggleGyroEis() = updateGpuConfig { it.copy(gyroEis = !it.gyroEis) }
+    fun setLutPreset(preset: GpuLutPreset) = updateGpuConfig { it.copy(lutPreset = preset) }
+    fun setLutIntensity(value: Float) = updateGpuConfig { it.copy(lutIntensity = value.coerceIn(0f, 1f)) }
+    fun cycleLutPreset() {
+        val entries = GpuLutPreset.entries
+        val next = entries[(entries.indexOf(_state.value.gpuConfig.lutPreset) + 1) % entries.size]
+        setLutPreset(next)
+    }
+    fun setPhotoComputeMode(mode: PhotoComputeMode) = updateGpuConfig { it.copy(photoComputeMode = mode) }
+    fun cyclePhotoComputeMode() {
+        val entries = PhotoComputeMode.entries
+        val next = entries[(entries.indexOf(_state.value.gpuConfig.photoComputeMode) + 1) % entries.size]
+        setPhotoComputeMode(next)
     }
 
     // ---- CLA6 Vendor HAL Config ----
@@ -474,7 +527,9 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
 
     fun onResume() {
         val s = _state.value
+        val isPhoto = s.mode == CameraMode.PHOTO || s.mode == CameraMode.PRO_PHOTO
         if (s.showLevel && s.currentScreen == AppScreen.CAMERA) levelSensor.start()
+        if (s.gpuConfig.gyroEis && s.currentScreen == AppScreen.CAMERA && !isPhoto) gyroEisSensor.start()
         if (s.hasCameraPermission && s.currentScreen == AppScreen.CAMERA) {
             openEngineForCurrentState()
         }
@@ -488,6 +543,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             stopRecordingInternal()
         }
         levelSensor.stop()
+        gyroEisSensor.stop()
         engine.pauseAndClose()
     }
 
@@ -526,6 +582,11 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             engine.updateHalConfig(safe)
         }
         engine.updateProPhotoConfig(s.proPhoto)
+        if (s.gpuConfig.gyroEis && s.currentScreen == AppScreen.CAMERA && !isPhoto) {
+            gyroEisSensor.start()
+        } else {
+            gyroEisSensor.stop()
+        }
         engine.updateVideoConfig(
             newResolution = s.resolution,
             newFps = s.targetFps,
@@ -592,7 +653,16 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
             s.mode == CameraMode.LIPSYNC,
             s.mode == CameraMode.SLOWMO_120
         )
-        showToast(if (pipeline == RenderPipeline.DIRECT) "Режим Direct (без шейдеров)" else "Режим GL (OpenGL ES 3.2)")
+        val msg = when (pipeline) {
+            RenderPipeline.DIRECT -> "Режим Direct (без шейдеров)"
+            RenderPipeline.VULKAN -> if (s.vulkanInfo.available) {
+                "Vulkan ${s.vulkanInfo.apiVersion} · ${s.vulkanInfo.deviceName}"
+            } else {
+                "Vulkan недоступен — используется GL"
+            }
+            RenderPipeline.GL -> "Режим GL (OpenGL ES 3.2)"
+        }
+        showToast(msg)
         hapticTick()
     }
 
@@ -1034,7 +1104,13 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
                     val mp = if (w > 0 && h > 0) "${"%.1f".format((w.toLong() * h.toLong()) / 1_000_000.0)} МП" else "Фото"
                     val res = if (w > 0 && h > 0) " • ${w}×${h}" else ""
                     val dng = if (dngSaved) " + DNG" else ""
-                    showToast("$mp$res$dng")
+                    val gpuTag = when (_state.value.gpuConfig.photoComputeMode) {
+                        PhotoComputeMode.SINGLE -> ""
+                        PhotoComputeMode.DENOISE_BURST -> " • NR4"
+                        PhotoComputeMode.HDR_BURST -> " • HDR"
+                        PhotoComputeMode.SUPER_RES_2X -> " • 2×SR"
+                    }
+                    showToast("$mp$res$gpuTag$dng")
                 } else {
                     showToast("Ошибка фото: ${err ?: "неизвестно"}")
                 }
@@ -1180,6 +1256,7 @@ class CameraViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() {
         musicSync.release()
         levelSensor.stop()
+        gyroEisSensor.stop()
         engine.release()
         super.onCleared()
     }

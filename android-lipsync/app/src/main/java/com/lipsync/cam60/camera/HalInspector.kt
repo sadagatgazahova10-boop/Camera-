@@ -99,6 +99,11 @@ object HalInspector {
             appendLine("Version: ${state.glesVersion}")
             appendLine("Renderer: ${state.glRenderer}")
             appendLine()
+            val vk = state.vulkanInfo
+            appendLine("--- Vulkan ---")
+            appendLine("Available: ${vk.available} (${vk.deviceName}, API ${vk.apiVersion})")
+            appendLine("FP16: ${vk.supportsFp16}, AHB Zero-Copy: ${vk.supportsAhbZeroCopy}, YCbCr: ${vk.supportsYcbcr}, Compute: ${vk.hasComputeQueue} (maxWG=${vk.maxWorkgroupX})")
+            appendLine()
             appendLine("--- HfpsSessionProbe History (${state.probeHistory.size}) ---")
             for (p in state.probeHistory) {
                 appendLine("${if (p.succeeded) "OK " else "ERR"} [${p.profile.title} ${p.profile.summary}] ${p.detail}")

@@ -512,6 +512,7 @@ fun QualityPanel(
                 ) {
                     Icon(Icons.Rounded.Layers, null, tint = CamColors.TextSecondary, modifier = Modifier.size(18.dp))
                     GridOptionButton("GL", pipeline == RenderPipeline.GL, { onSelectPipeline(RenderPipeline.GL) }, Modifier.weight(1f))
+                    GridOptionButton("Vulkan", pipeline == RenderPipeline.VULKAN, { onSelectPipeline(RenderPipeline.VULKAN) }, Modifier.weight(1f))
                     GridOptionButton("Direct", pipeline == RenderPipeline.DIRECT, { onSelectPipeline(RenderPipeline.DIRECT) }, Modifier.weight(1f))
                 }
                 Row(

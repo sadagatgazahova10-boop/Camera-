@@ -1,2 +1,3 @@
 -keep class com.lipsync.cam60.camera.** { *; }
 -keep class com.lipsync.cam60.gl.** { *; }
+-keep class com.lipsync.cam60.vulkan.** { *; }

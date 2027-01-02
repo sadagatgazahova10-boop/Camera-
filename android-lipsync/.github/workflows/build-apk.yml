@@ -33,15 +33,17 @@ jobs:
           echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
 
-      - name: Cache Android SDK 36 & Build-Tools 35.0.0
+      - name: Cache Android SDK 36, NDK 27 & CMake
         id: sdk-cache
         uses: actions/cache@v4
         with:
           path: |
             /usr/local/lib/android/sdk/platforms/android-36
             /usr/local/lib/android/sdk/build-tools/35.0.0
+            /usr/local/lib/android/sdk/ndk/27.2.12479018
+            /usr/local/lib/android/sdk/cmake/3.22.1
             /usr/local/lib/android/sdk/licenses
-          key: android-sdk-${{ runner.os }}-api36-bt35.0.0-v1
+          key: android-sdk-${{ runner.os }}-api36-bt35.0.0-ndk27-cmake322-v2
 
       - name: Install Android API 36 & Build-Tools
         if: steps.sdk-cache.outputs.cache-hit != 'true'
@@ -58,7 +60,7 @@ jobs:
           echo "Using sdkmanager: $SDKMANAGER"
 
           yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-36" "build-tools;35.0.0"
+          "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
 
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4

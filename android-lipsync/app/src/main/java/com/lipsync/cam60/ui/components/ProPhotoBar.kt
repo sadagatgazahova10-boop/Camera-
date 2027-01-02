@@ -21,11 +21,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixOff
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.CenterFocusStrong
+import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.FaceRetouchingNatural
+import androidx.compose.material.icons.rounded.FilterVintage
+import androidx.compose.material.icons.rounded.Grain
+import androidx.compose.material.icons.rounded.HdrAuto
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.RemoveRedEye
@@ -53,6 +59,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lipsync.cam60.model.CameraUiState
+import com.lipsync.cam60.model.GpuLutPreset
+import com.lipsync.cam60.model.PhotoComputeMode
 import com.lipsync.cam60.model.ProControlTab
 import com.lipsync.cam60.model.ProWbPreset
 import com.lipsync.cam60.ui.theme.CamColors
@@ -104,11 +112,18 @@ fun ProPhotoBar(
     onToggleEyeAf: () -> Unit,
     onResetProAuto: () -> Unit,
     onOpenSettings: () -> Unit,
+    onSelectPhotoComputeMode: (PhotoComputeMode) -> Unit,
+    onSetCasSharpness: (Float) -> Unit,
+    onSetBilateralDenoise: (Float) -> Unit,
+    onSetShadowLift: (Float) -> Unit,
+    onCycleLutPreset: () -> Unit,
+    onToggleDebanding: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val pro = state.proPhoto
     val caps = state.proCaps
     val cfg = state.halConfig
+    val gpu = state.gpuConfig
     val tel = state.telemetry
     val activeTab = state.activeProTab
 
@@ -360,6 +375,84 @@ fun ProPhotoBar(
                         }
                     }
 
+                    ProControlTab.GPU -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            PhotoComputeMode.entries.forEach { mode ->
+                                ProHalChip(
+                                    icon = when (mode) {
+                                        PhotoComputeMode.SINGLE -> Icons.Rounded.PhotoCamera
+                                        PhotoComputeMode.DENOISE_BURST -> Icons.Rounded.AutoFixOff
+                                        PhotoComputeMode.HDR_BURST -> Icons.Rounded.HdrAuto
+                                        PhotoComputeMode.SUPER_RES_2X -> Icons.Rounded.HighQuality
+                                    },
+                                    text = mode.labelRu,
+                                    active = gpu.photoComputeMode == mode,
+                                    onClick = { onSelectPhotoComputeMode(mode) }
+                                )
+                            }
+                            ProHalChip(
+                                icon = Icons.Rounded.Contrast,
+                                text = "CAS ${(gpu.casSharpness * 100).roundToInt()}",
+                                active = gpu.casSharpness > 0.05f,
+                                onClick = {
+                                    val next = when {
+                                        gpu.casSharpness < 0.05f -> 0.25f
+                                        gpu.casSharpness < 0.45f -> 0.55f
+                                        gpu.casSharpness < 0.75f -> 0.85f
+                                        else -> 0f
+                                    }
+                                    onSetCasSharpness(next)
+                                }
+                            )
+                            ProHalChip(
+                                icon = Icons.Rounded.AutoAwesome,
+                                text = "NR ${(gpu.bilateralDenoise * 100).roundToInt()}",
+                                active = gpu.bilateralDenoise > 0.05f,
+                                onClick = {
+                                    val next = when {
+                                        gpu.bilateralDenoise < 0.05f -> 0.25f
+                                        gpu.bilateralDenoise < 0.45f -> 0.55f
+                                        else -> 0f
+                                    }
+                                    onSetBilateralDenoise(next)
+                                }
+                            )
+                            ProHalChip(
+                                icon = Icons.Rounded.WbSunny,
+                                text = "Тень ${(gpu.shadowLift * 100).roundToInt()}",
+                                active = gpu.shadowLift > 0.05f,
+                                onClick = {
+                                    val next = when {
+                                        gpu.shadowLift < 0.05f -> 0.20f
+                                        gpu.shadowLift < 0.35f -> 0.45f
+                                        else -> 0f
+                                    }
+                                    onSetShadowLift(next)
+                                }
+                            )
+                            ProHalChip(
+                                icon = Icons.Rounded.FilterVintage,
+                                text = if (gpu.lutPreset == GpuLutPreset.NONE) "LUT" else gpu.lutPreset.label,
+                                active = gpu.lutPreset != GpuLutPreset.NONE,
+                                onClick = onCycleLutPreset
+                            )
+                            ProHalChip(
+                                icon = Icons.Rounded.Grain,
+                                text = "DeBand",
+                                active = gpu.debanding,
+                                onClick = onToggleDebanding
+                            )
+                        }
+                    }
+
                     ProControlTab.HAL -> {
                         Row(
                             modifier = Modifier
@@ -532,6 +625,20 @@ fun ProPhotoBar(
                     modifier = Modifier.weight(1f)
                 )
             }
+            ProParamCell(
+                label = "GPU",
+                value = if (gpu.photoComputeMode != PhotoComputeMode.SINGLE) {
+                    gpu.photoComputeMode.shortLabel
+                } else if (gpu.lutPreset != GpuLutPreset.NONE) {
+                    gpu.lutPreset.label
+                } else if (gpu.casSharpness > 0.05f) {
+                    "CAS"
+                } else "Off",
+                manualActive = gpu.photoComputeMode != PhotoComputeMode.SINGLE || gpu.hasPhotoGpuPost,
+                selected = activeTab == ProControlTab.GPU,
+                onClick = { onSelectTab(if (activeTab == ProControlTab.GPU) ProControlTab.NONE else ProControlTab.GPU) },
+                modifier = Modifier.weight(1f)
+            )
             ProParamCell(
                 label = "HAL",
                 value = "$activeHalCount",

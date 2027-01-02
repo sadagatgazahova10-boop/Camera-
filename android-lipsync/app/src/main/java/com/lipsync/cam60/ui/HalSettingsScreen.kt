@@ -32,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixOff
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BlurOn
@@ -41,14 +42,19 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.DataObject
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FaceRetouchingNatural
+import androidx.compose.material.icons.rounded.FilterVintage
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Flip
+import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.Grid3x3
+import androidx.compose.material.icons.rounded.HdrAuto
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -56,6 +62,7 @@ import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RemoveRedEye
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Sync
@@ -97,7 +104,10 @@ import com.lipsync.cam60.model.AudioMode
 import com.lipsync.cam60.model.AutoStopOption
 import com.lipsync.cam60.model.CameraUiState
 import com.lipsync.cam60.model.FlashMode
+import com.lipsync.cam60.model.GpuLutPreset
+import com.lipsync.cam60.model.PhotoComputeMode
 import com.lipsync.cam60.model.PreviewCropMode
+import com.lipsync.cam60.model.RenderPipeline
 import com.lipsync.cam60.model.TimerOption
 import com.lipsync.cam60.ui.components.HalDiagnosticsDialog
 import com.lipsync.cam60.ui.components.SolidPanel
@@ -532,6 +542,201 @@ fun HalSettingsScreen(
                         )
                     }
                 }
+            }
+
+            // 3.5 GPU / VULKAN
+            val gpu = state.gpuConfig
+            val vk = state.vulkanInfo
+            SettingsSection(title = "GPU / Vulkan") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Layers,
+                        contentDescription = null,
+                        tint = if (vk.available) CamColors.FpsGreen else CamColors.TextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = if (vk.available) "Vulkan ${vk.apiVersion} · ${vk.deviceName}" else "OpenGL ES 3.2 (fallback)",
+                            color = CamColors.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = buildString {
+                                append("FP16: ${if (vk.supportsFp16) "да" else "нет"}")
+                                append(" · AHB: ${if (vk.supportsAhbZeroCopy) "да" else "нет"}")
+                                append(" · YCbCr: ${if (vk.supportsYcbcr) "да" else "нет"}")
+                            },
+                            color = CamColors.TextSecondary,
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = SettingsTnum
+                        )
+                    }
+                }
+                SettingsDivider()
+                SettingsSegmentedRow(
+                    icon = Icons.Rounded.Layers,
+                    title = "Конвейер",
+                    options = listOf(
+                        RenderPipeline.GL to "GL",
+                        RenderPipeline.VULKAN to "Vulkan",
+                        RenderPipeline.DIRECT to "Direct"
+                    ),
+                    selected = state.pipeline,
+                    onSelect = viewModel::setPipeline
+                )
+                SettingsDivider()
+                SettingsSegmentedRow(
+                    icon = Icons.Rounded.HdrAuto,
+                    title = "Стек фото",
+                    options = listOf(
+                        PhotoComputeMode.SINGLE to "1к",
+                        PhotoComputeMode.DENOISE_BURST to "NR4",
+                        PhotoComputeMode.HDR_BURST to "HDR",
+                        PhotoComputeMode.SUPER_RES_2X to "2×SR"
+                    ),
+                    selected = gpu.photoComputeMode,
+                    onSelect = viewModel::setPhotoComputeMode
+                )
+                SettingsDivider()
+                SettingsSliderRow(
+                    icon = Icons.Rounded.Contrast,
+                    title = "Резкость CAS",
+                    valueText = "${(gpu.casSharpness * 100).roundToInt()}%",
+                    value = gpu.casSharpness,
+                    range = 0f..1f,
+                    onValueChange = viewModel::setCasSharpness
+                )
+                SettingsDivider()
+                SettingsSliderRow(
+                    icon = Icons.Rounded.AutoAwesome,
+                    title = "Temporal NR (видео)",
+                    valueText = "${(gpu.temporalDenoise * 100).roundToInt()}%",
+                    value = gpu.temporalDenoise,
+                    range = 0f..1f,
+                    onValueChange = viewModel::setTemporalDenoise
+                )
+                SettingsDivider()
+                SettingsSliderRow(
+                    icon = Icons.Rounded.WbSunny,
+                    title = "Тени / HDR roll",
+                    valueText = "${(gpu.shadowLift * 100).roundToInt()}%",
+                    value = gpu.shadowLift,
+                    range = 0f..1f,
+                    onValueChange = viewModel::setShadowLift
+                )
+                SettingsDivider()
+                SettingsSliderRow(
+                    icon = Icons.Rounded.AutoFixOff,
+                    title = "Bilateral NR (фото)",
+                    valueText = "${(gpu.bilateralDenoise * 100).roundToInt()}%",
+                    value = gpu.bilateralDenoise,
+                    range = 0f..1f,
+                    onValueChange = viewModel::setBilateralDenoise
+                )
+                SettingsDivider()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FilterVintage,
+                            contentDescription = null,
+                            tint = CamColors.TextSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "3D LUT",
+                            color = CamColors.TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    GpuLutPreset.entries.chunked(3).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 32.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            rowItems.forEach { preset ->
+                                val active = gpu.lutPreset == preset
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(30.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (active) CamColors.PanelActive else CamColors.AmoledBlack)
+                                        .border(
+                                            CamMetrics.Hairline,
+                                            if (active) CamColors.CameraGold else CamColors.PanelBorder,
+                                            RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable { viewModel.setLutPreset(preset) }
+                                        .padding(horizontal = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = preset.label,
+                                        color = if (active) CamColors.CameraGold else CamColors.TextSecondary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = SettingsTnum
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (gpu.lutPreset != GpuLutPreset.NONE) {
+                    SettingsDivider()
+                    SettingsSliderRow(
+                        icon = Icons.Rounded.Tune,
+                        title = "Сила LUT",
+                        valueText = "${(gpu.lutIntensity * 100).roundToInt()}%",
+                        value = gpu.lutIntensity,
+                        range = 0f..1f,
+                        onValueChange = viewModel::setLutIntensity
+                    )
+                }
+                SettingsDivider()
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.Grain,
+                    title = "De-banding (дизеринг)",
+                    checked = gpu.debanding,
+                    onCheckedChange = { viewModel.toggleDebanding() }
+                )
+                SettingsDivider()
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.ScreenRotation,
+                    title = "Gyro-EIS (60 fps)",
+                    checked = gpu.gyroEis,
+                    onCheckedChange = { viewModel.toggleGyroEis() }
+                )
             }
 
             // 4. HAL (CLA6)

@@ -106,6 +106,7 @@ import com.lipsync.cam60.model.AudioMode
 import com.lipsync.cam60.model.CameraMode
 import com.lipsync.cam60.model.CameraUiState
 import com.lipsync.cam60.model.FlashMode
+import com.lipsync.cam60.model.PhotoComputeMode
 import com.lipsync.cam60.model.PreviewCropMode
 import com.lipsync.cam60.model.RenderPipeline
 import com.lipsync.cam60.ui.components.AudioMusicPanel
@@ -234,6 +235,7 @@ fun CameraScreen(
     val isPhotoLike = state.mode == CameraMode.PHOTO || state.mode == CameraMode.PRO_PHOTO
     val isBorderless = isPhotoLike || state.previewCropMode == PreviewCropMode.CROP
     val qualityChip = when {
+        isPhotoLike && state.gpuConfig.photoComputeMode != PhotoComputeMode.SINGLE -> state.gpuConfig.photoComputeMode.shortLabel
         isPhotoLike && state.proPhoto.rawDngEnabled && state.proCaps.supportsRaw -> "DNG"
         isPhotoLike && state.halConfig.remosaic50MpEnabled -> if (state.proCaps.maxJpegWidth >= 6000) "50MP" else state.proCaps.maxJpegLabel
         isPhotoLike -> "JPG"
@@ -556,7 +558,13 @@ fun CameraScreen(
                 onCycleOis = viewModel::cycleOisMode,
                 onToggleEyeAf = viewModel::toggleQuickEyeFocus,
                 onResetProAuto = viewModel::resetProPhotoToAuto,
-                onOpenSettings = viewModel::openHalSettings
+                onOpenSettings = viewModel::openHalSettings,
+                onSelectPhotoComputeMode = viewModel::setPhotoComputeMode,
+                onSetCasSharpness = viewModel::setCasSharpness,
+                onSetBilateralDenoise = viewModel::setBilateralDenoise,
+                onSetShadowLift = viewModel::setShadowLift,
+                onCycleLutPreset = viewModel::cycleLutPreset,
+                onToggleDebanding = viewModel::toggleDebanding
             )
         }
 

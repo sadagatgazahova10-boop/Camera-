@@ -38,6 +38,7 @@ enum class ProControlTab(val label: String) {
     EV("EV"),
     WB("WB"),
     MF("MF"),
+    GPU("GPU"),
     HAL("HAL")
 }
 
@@ -80,8 +81,62 @@ data class CameraCapabilitiesPro(
 
 enum class RenderPipeline(val labelRu: String, val shortLabel: String) {
     GL("GL", "GL"),
+    VULKAN("Vulkan", "Vulkan"),
     DIRECT("Direct", "Direct")
 }
+
+enum class GpuLutPreset(val id: Int, val label: String) {
+    NONE(0, "Нет"),
+    STUDIO_CLEAN(1, "Studio"),
+    PORTRA_400(2, "Portra"),
+    FUJI_CLASSIC(3, "Fuji"),
+    LEICA_MONO(4, "Mono"),
+    CINEMA_TEAL(5, "Cinema")
+}
+
+enum class PhotoComputeMode(val id: Int, val shortLabel: String, val labelRu: String, val burstCount: Int) {
+    SINGLE(0, "1к", "Обычн", 1),
+    DENOISE_BURST(1, "NR4", "Denoise", 4),
+    HDR_BURST(2, "HDR", "HDR", 3),
+    SUPER_RES_2X(3, "2×", "2×SR", 4)
+}
+
+data class GpuEnhanceConfig(
+    val casSharpness: Float = 0.25f,          // AMD FidelityFX CAS (0..1)
+    val temporalDenoise: Float = 0f,          // Ping-pong FBO temporal NR with motion mask (0..1)
+    val shadowLift: Float = 0.12f,            // Shadow lift + highlight roll (0..1)
+    val bilateralDenoise: Float = 0.20f,      // Photo joint-bilateral luma/chroma NR (0..1)
+    val debanding: Boolean = true,            // Triangular dithering de-banding
+    val gyroEis: Boolean = false,             // Vertex-matrix Gyro EIS (zero 30fps penalty)
+    val lutPreset: GpuLutPreset = GpuLutPreset.NONE,
+    val lutIntensity: Float = 0.85f,
+    val photoComputeMode: PhotoComputeMode = PhotoComputeMode.SINGLE,
+    val burstFrameCount: Int = 4
+) {
+    val hasLiveGpuPost: Boolean
+        get() = casSharpness > 0.01f ||
+            temporalDenoise > 0.01f ||
+            shadowLift > 0.01f ||
+            debanding ||
+            lutPreset != GpuLutPreset.NONE
+
+    val hasPhotoGpuPost: Boolean
+        get() = casSharpness > 0.01f ||
+            bilateralDenoise > 0.01f ||
+            shadowLift > 0.01f ||
+            lutPreset != GpuLutPreset.NONE
+}
+
+data class VulkanDeviceInfo(
+    val available: Boolean = false,
+    val deviceName: String = "—",
+    val apiVersion: String = "—",
+    val supportsFp16: Boolean = false,
+    val supportsAhbZeroCopy: Boolean = false,
+    val supportsYcbcr: Boolean = false,
+    val hasComputeQueue: Boolean = false,
+    val maxWorkgroupX: Int = 0
+)
 
 enum class VideoResolution(val label: String, val shortLabel: String, val portraitWidth: Int, val portraitHeight: Int) {
     HD_1080("1080p", "1080", 1080, 1920),
@@ -304,6 +359,7 @@ data class HalDiagnosticState(
     val fpsMetrics: FpsMetrics = FpsMetrics(),
     val glesVersion: String = "—",
     val glRenderer: String = "—",
+    val vulkanInfo: VulkanDeviceInfo = VulkanDeviceInfo(),
     val logs: List<String> = emptyList(),
     val activeVendorKeysStatus: Map<String, String> = emptyMap(),
     val availableRequestKeyNames: Set<String> = emptySet(),
@@ -339,6 +395,8 @@ data class CameraUiState(
     val resolution: VideoResolution = VideoResolution.HD_1080,
     val targetFps: Int = 60,
     val pipeline: RenderPipeline = RenderPipeline.GL,
+    val gpuConfig: GpuEnhanceConfig = GpuEnhanceConfig(),
+    val vulkanInfo: VulkanDeviceInfo = VulkanDeviceInfo(),
     val halConfig: Cla6HalConfig = Cla6HalConfig(),
     val proPhoto: ProPhotoConfig = ProPhotoConfig(),
     val proCaps: CameraCapabilitiesPro = CameraCapabilitiesPro(),

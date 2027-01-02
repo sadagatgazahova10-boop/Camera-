@@ -144,6 +144,15 @@ fun HalDiagnosticsDialog(
                     DiagLine("OpenGL", "${state.glRenderer} (${state.glesVersion})")
                 }
 
+                val vk = state.vulkanInfo
+                DiagCard("Vulkan 1.3 / GPU") {
+                    DiagLine("Статус", if (vk.available) "Активен" else "Недоступен (GL)", if (vk.available) CamColors.FpsGreen else CamColors.FpsAmber)
+                    DiagLine("GPU / API", "${vk.deviceName} (${vk.apiVersion})")
+                    DiagLine("FP16 / YCbCr", "${yn(vk.supportsFp16)} / ${yn(vk.supportsYcbcr)}")
+                    DiagLine("AHB Zero-Copy", yn(vk.supportsAhbZeroCopy))
+                    DiagLine("Compute Queue", "${yn(vk.hasComputeQueue)} · maxWG=${vk.maxWorkgroupX}")
+                }
+
                 DiagCard("История HfpsSessionProbe (adb: LipSync60)") {
                     if (state.probeHistory.isEmpty()) {
                         Text("Попыток пока нет", color = CamColors.TextSecondary, fontSize = 11.sp)
