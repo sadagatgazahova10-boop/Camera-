@@ -102,11 +102,17 @@ class Camera2Engine(
     private var lastSurfaceWidth: Int = 0
     private var lastSurfaceHeight: Int = 0
 
-    private val glRenderer = GlCameraRenderer { ver, ren ->
-        glVersionText = ver
-        glRendererText = ren
-        emitHalState()
-    }
+    private val glRenderer = GlCameraRenderer(
+        onGlInfo = { ver, ren ->
+            glVersionText = ver
+            glRendererText = ren
+            emitHalState()
+        },
+        onGlError = { msg ->
+            addLog("GL: $msg", isError = true)
+            emitHalState()
+        }
+    )
 
     private var jpegReader: ImageReader? = null
     private var rawReader: ImageReader? = null
